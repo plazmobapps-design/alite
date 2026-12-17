@@ -14,8 +14,15 @@ systems, fight pirates, take contracts, upgrade your ship and follow a branching
 > Acornsoft, Firebird or Frontier Developments. It contains none of the original game's binary data: all ship designs,
 > fonts and artwork are original to this project.
 
-**[Download the latest release](https://github.com/plazmobapps-design/alite/releases/latest)** for Windows or Linux:
-unzip and play, nothing to install.
+## Download and play
+| Windows (64-bit) | Linux (64-bit) |
+|---|---|
+| **[⬇ Download Alite for Windows](https://github.com/plazmobapps-design/alite/releases/latest/download/Alite-win-x64.zip)** | **[⬇ Download Alite for Linux](https://github.com/plazmobapps-design/alite/releases/latest/download/Alite-linux-x64.zip)** |
+| Unzip anywhere, then double-click `Alite.exe`. | Unzip, then run `sh run.sh`. |
+
+Nothing else to install: everything the game needs is inside the zip. The Windows build isn't code-signed, so the
+first time Windows may say "Windows protected your PC". Click **More info**, then **Run anyway**.
+All versions are on the [Releases page](https://github.com/plazmobapps-design/alite/releases).
 
 ## Screenshots
 | | |
