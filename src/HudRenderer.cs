@@ -1556,6 +1556,7 @@ public sealed partial class HudRenderer
         EquipmentId.DockingComputer => cmd.HasDockingComputer,
         EquipmentId.GalacticHyperdrive => cmd.HasGalacticHyperdrive,
         EquipmentId.ShieldEnhancer => cmd.HasShieldEnhancer,
+        EquipmentId.HumanTeleport => cmd.HasHumanTeleport,
         EquipmentId.PulseLaser or EquipmentId.BeamLaser or EquipmentId.MilitaryLaser or EquipmentId.MiningLaser
             => cmd.Lasers[(int)SelectedLaserMount] == eq.LaserPower,
         _ => false
@@ -1596,6 +1597,7 @@ public sealed partial class HudRenderer
             case EquipmentId.DockingComputer: cmd.HasDockingComputer = true; break;
             case EquipmentId.GalacticHyperdrive: cmd.HasGalacticHyperdrive = true; break;
             case EquipmentId.ShieldEnhancer: cmd.HasShieldEnhancer = true; break;
+            case EquipmentId.HumanTeleport: cmd.HasHumanTeleport = true; break;
             case EquipmentId.PulseLaser:
             case EquipmentId.BeamLaser:
             case EquipmentId.MilitaryLaser:
@@ -2301,7 +2303,10 @@ public sealed partial class HudRenderer
             ("GROSS PRODUCTIVITY:", $"{sel.Productivity} M CR", C64Palette.White),
             ("AVERAGE RADIUS:",     $"{sel.RadiusKm} KM", C64Palette.White),
             ("SPECIAL DOCK:",       PointsOfInterest.ForSystem(sel, cmd.StoryEnding) is var pk && pk != PoiKind.None
-                                        ? PointsOfInterest.KindLabel(pk) : "NONE KNOWN", SpaceWorld.PoiColor)
+                                        ? PointsOfInterest.KindLabel(pk) : "NONE KNOWN", SpaceWorld.PoiColor),
+            ("SURFACE SITE:",       SpaceWorld.SystemHasLandingSite(sel) ? SpaceWorld.LandingSiteNameFor(sel)
+                                        : SpaceWorld.PlanetBiome(sel) == 1 ? "NONE (GAS GIANT)" : "NONE KNOWN",
+                                    SpaceWorld.SystemHasLandingSite(sel) ? C64Palette.LightGreen : C64Palette.Grey)
         ];
 
         for (int i = 0; i < rows.Length; i++)
@@ -2476,6 +2481,7 @@ public sealed partial class HudRenderer
         else if (cmd.HasEnergyUnit) eqList.Add("ENERGY UNIT");
         if (cmd.HasDockingComputer) eqList.Add("DOCKING COMPUTER");
         if (cmd.HasShieldEnhancer) eqList.Add("SHIELD ENHANCER (-30% DAMAGE)");
+        if (cmd.HasHumanTeleport) eqList.Add($"HUMAN TELEPORT UNIT ({cmd.SurfaceExpeditions} EXPEDITIONS)");
         if (cmd.HasGalacticHyperdrive) eqList.Add("GALACTIC HYPERDRIVE");
         if (cmd.HasRomancePerk) eqList.Add($"CO-PILOT: {MissionEngine.ResolvePartnerName(cmd)} (+SHIELD)");
         if (cmd.HasAstralPerk) eqList.Add("ASTRAL SIGHT (-15% JUMP FUEL)");

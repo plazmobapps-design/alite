@@ -41,6 +41,12 @@ public sealed class CommanderState
     public bool HasNavalEnergyUnit { get; set; }
     /// <summary>Energy Shield Enhancer fitted: incoming damage x0.7.</summary>
     public bool HasShieldEnhancer { get; set; }
+    /// <summary>Human Teleport Unit fitted: [Z] near a planet's surface site beams the commander down on foot.</summary>
+    public bool HasHumanTeleport { get; set; }
+    /// <summary>Surface site key "galaxy:system" -> JumpsMade at which its relics are back (one haul per planet visit).</summary>
+    public Dictionary<string, int> SurfaceRelicsReadyAtJump { get; set; } = new();
+    /// <summary>Completed ground expeditions (stats).</summary>
+    public int SurfaceExpeditions { get; set; }
     /// <summary>Double-cross: enforcer squads still hunting you (one squad per system arrival).</summary>
     public int BetrayalHunterWaves { get; set; }
     public int LegalScore { get; set; } = 0;             // 0=Clean, 1..49=Offender, 50+=Fugitive
@@ -247,6 +253,7 @@ public sealed class CommanderState
         state.ArcReadyAtJump ??= new();
         state.ArcReadyAtMissions ??= new();
         state.PoiCooldownUntilJump ??= new();
+        state.SurfaceRelicsReadyAtJump ??= new();
         state.DialogueMemory ??= new();
         if (state.JumpsMade < 0) state.JumpsMade = 0;
         if (!Enum.IsDefined(state.Difficulty)) state.Difficulty = Difficulty.Easy;

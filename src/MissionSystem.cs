@@ -47,7 +47,14 @@ public enum MissionCategory
     CaptureAlive,
     DecoyBounty,
     TailCourier,
-    DoubleCross
+    DoubleCross,
+    // Ground (on-foot) contracts - appended, persisted
+    GroundRetrieval,
+    HostageRescue,
+    WarlordHit,
+    BugHunt,
+    GroundSabotage,
+    SitePurge
 }
 
 public enum MissionObjectiveKind
@@ -122,11 +129,24 @@ public sealed class MissionInstance
     public bool TollPaid { get; set; }
     public bool CustomsBusted { get; set; }
 
+    // Ground operation: an on-foot job at the landing site of GroundSystemIndex (Human Teleport Unit, [Z] from orbit)
+    public SurfaceTask GroundTask { get; set; }
+    public int GroundSystemIndex { get; set; } = -1;
+    public string GroundSystemName { get; set; } = "";
+    public SurfaceZone GroundZone { get; set; }
+    public int GroundCount { get; set; } = 1;
+    public string GroundLabel { get; set; } = "";
+    public bool GroundDone { get; set; }
+    /// <summary>The ground job IS the contract: finishing it makes the mission ready to turn in.</summary>
+    public bool GroundIsPrimary { get; set; }
+
     public int TurnInSystemIndex => ReturnToOrigin ? OriginSystemIndex : TargetSystemIndex;
     public string TurnInSystemName => ReturnToOrigin ? OriginSystemName : TargetSystemName;
 
     public string GetShortHudStatus(int currentSystemIndex)
     {
+        string? ground = MissionEngine.GroundHudStatus(this, currentSystemIndex);
+        if (ground != null) return ground;
         if (IsReadyToTurnIn)
         {
             string dest = TurnInSystemIndex == currentSystemIndex ? "DOCK HERE" : $"DOCK @ {TurnInSystemName}";
@@ -413,8 +433,9 @@ public static partial class MissionEngine
     {
         _offerJumpMap = JumpDistances(sys, systems);
         _offerGalaxy = cmd.GalaxyNumber;
+        _offerSystems = systems;
         try { return GenerateBarOffersCore(cmd, sys, systems); }
-        finally { _offerJumpMap = null; }
+        finally { _offerJumpMap = null; _offerSystems = null; }
     }
 
     /// <summary>Side-arc chapters: chapter 1 is one jump out, chapter 2 two, later chapters three.</summary>
@@ -423,6 +444,7 @@ public static partial class MissionEngine
     // Jump counts from the bar's system while offers are being built (labels each offer with "N JUMPS")
     [ThreadStatic] private static int[]? _offerJumpMap;
     [ThreadStatic] private static int _offerGalaxy;
+    [ThreadStatic] private static StarSystem[]? _offerSystems;
 
     private static List<BarPatronOffer> GenerateBarOffersCore(CommanderState cmd, StarSystem sys, StarSystem[] systems)
     {
@@ -1270,6 +1292,8 @@ public static partial class MissionEngine
 
     private static BarPatronOffer BuildOfferFromMission(MissionInstance m, double ly, string headlinePrefix, string summaryTag)
     {
+        if (_offerSystems != null && m.GalaxyNumber == _offerGalaxy && m.GroundTask == SurfaceTask.None)
+            AttachStoryGround(m, _offerSystems);
         if (m.JumpsAway == 0 && _offerJumpMap != null && m.GalaxyNumber == _offerGalaxy
             && m.TargetSystemIndex >= 0 && m.TargetSystemIndex < _offerJumpMap.Length)
             m.JumpsAway = Math.Max(0, _offerJumpMap[m.TargetSystemIndex]);
@@ -1370,6 +1394,11 @@ public static partial class MissionEngine
         {
             cmd.HasGalacticHyperdrive = true;
             message += " | GALACTIC HYPERDRIVE FITTED";
+        }
+        if (tmpl.GroundTask != SurfaceTask.None && !cmd.HasHumanTeleport)
+        {
+            cmd.HasHumanTeleport = true;
+            message += " | HUMAN TELEPORT UNIT FITTED";
         }
         return true;
     }
@@ -1951,6 +1980,7 @@ public static partial class MissionEngine
         for (int i = cmd.ActiveMissions.Count - 1; i >= 0; i--)
         {
             var m = cmd.ActiveMissions[i];
+            if (GroundPending(m)) continue;   // the on-foot part still has to be done
             bool turnInHere = m.IsReadyToTurnIn && (m.TurnInSystemIndex == sys.Index || !string.IsNullOrEmpty(m.StoryArcId));
             bool directDelivery = !m.IsReadyToTurnIn
                 && m.Objective is MissionObjectiveKind.DeliverAtTargetStation or MissionObjectiveKind.TravelToSystem

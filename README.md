@@ -4,7 +4,9 @@
 
 **Alite** is a free, open source 3D space trading and combat game written in **C# (.NET 10)** and **Raylib-cs**.
 It is a fan-made, non-commercial homage to **Elite** (1984) by **Ian Bell and David Braben**: trade between star
-systems, fight pirates, take contracts, upgrade your ship and follow a branching story.
+systems, fight pirates, take contracts, upgrade your ship and follow a branching story. With a Human Teleport
+Unit you can also beam down to planet surfaces and fight on foot in first person: factories, caves, war mechs
+and Kryll incursions.
 
 > **We don't hide where this comes from.** The original *Elite* is our guide. Alite was built on its logic and design,
 > followed as faithfully as we could, and then enriched with new ships, missions, docks, a story and remastered
@@ -12,7 +14,7 @@ systems, fight pirates, take contracts, upgrade your ship and follow a branching
 >
 > Alite is an independent fan project. It is not affiliated with or endorsed by Ian Bell, David Braben,
 > Acornsoft, Firebird or Frontier Developments. It contains none of the original game's binary data: all ship designs,
-> fonts and artwork are original to this project.
+> fonts and artwork are original to this project (the ground-mode 3D models are CC0 work by Quaternius).
 
 ## Download and play
 | Windows (64-bit) | Linux (64-bit) |
@@ -103,6 +105,62 @@ All versions are on the [Releases page](https://github.com/plazmobapps-design/al
 - **Mission distances**: the Main Story moves further out with every act. Act I is 1 hyperspace jump from where you take it, Act II is 2 jumps, and so on up to Act VI at 6 jumps. The finale, Act VII, is in the **next galaxy**: accepting it fits a free Galactic Hyperdrive, and the target is one jump past the arrival point. Side-arc chapters go 1, 2, then 3 jumps out. Contracts are 1-3 jumps away; each extra jump adds 35% pay and more time on courier and medical timers. Offers show the jump count (`2 JUMPS | 11.3 LY`), and every hop is at most 7 LY, so you may need fuel on the way.
 - **Mission rewards scale with standing**: a Rookie earns 1/3 of the old rates, rising to full pay at Legend (Established 45%, Seasoned 60%, Veteran 80%). This applies to every contract, story act, side arc and classic mission.
 - **Commander Save/Load** in JSON (`saves\`). Every dock (GalCop station or special dock) also **autosaves** to `saves\<name>_autosave.json`, apart from your manual save, after mission payouts. It shows in the F9 load list as `<NAME>_AUTOSAVE`.
+- **Ground expeditions (first person)**: buy a **Human Teleport Unit** (equipment, 6000 Cr, tech level 7+). Rocky planets have one **surface site** each (about half the systems; gas giants have none, and Planet Data lists it under SURFACE SITE). In flight the site is a green beacon on the planet with its distance. Come within 4.5 km and press **[Z]** to beam down. You land on the teleport pad in first person with a laser rifle, and you have **10 minutes**:
+  - Each site is a mountain-ringed basin whose look follows the planet: earth-like, desert dunes, ice with snow, volcanic with lava cracks, or a hazy exotic world with crystals. Rocks, ruins and wrecks are scattered across it.
+  - Relic caches (3-5, each ringed by ruined pillars, with a gold light beam) pay 90-240 Cr each. A site's relics come back 5 jumps after you take them.
+  - **Factory and cave**: every site also has an abandoned automated **factory** (a big hall near the pad, door lamps lit) and a **cave** in the basin wall. Stand at the door and press **[E]** to go in, and press [E] at the lit exit to come back out.
+    - The factory is a set of halls and corridors with machines, conveyors, vats and lamps. It is guarded by sentry turrets, raider squads, drones and a heavy trooper. The **Brute mech** holds the **reactor core** (400-600 Cr).
+    - The cave is a winding tunnel network lit by glowing crystals. It is home to swarmer nests, acid spitters, cloaked stalkers and crawlers. The **crystal heart** at the far end pays 300-450 Cr.
+    - Indoors there is no sun: a helmet flashlight, the interior lamps and crystals are the only light.
+  - **Enemies** (12 types):
+    - **Drones** fire red bolts and **crawlers** charge into melee.
+    - **Sentry turrets** fire four-shot bursts.
+    - **Spitters** lob acid that splashes, and **swarmers** come in fast packs of small biters.
+    - **Stalkers** are nearly invisible until they strike or get hit.
+    - The **Brute mech** fires homing rockets and stomps when you get close.
+    - **Humanoid troopers**: **raiders** fire tracer bursts and strafe; **snipers** keep their distance and paint you with a red laser sight for 1.6 s before a heavy shot; **heavies** carry armour, a shotgun up close and a grenade launcher at range.
+    - **Kryll incursion**: on most expeditions (more on Hard and in anarchies), 1-2.5 minutes in, a **Kryll** tears out of witchspace. It is an octagonal mothership hovering high above the basin. It circles you, fires green pulse bursts that splash, and launches **kryllings** (darting drones that ram you) every 9 s, up to 4. Destroy it (300 Cr bounty) and its kryllings fall silent, and it drops a **Kryll artefact** worth 500 Cr.
+    - Every kill pays a bounty, and reinforcements arrive outside every 60 s (45 s on Hard).
+  - **Weapons** (keys **1-4**, **mouse wheel** or **Q** to cycle):
+    - **Laser rifle**: unlimited, but it overheats after about 3 s of fire.
+    - **Scatter gun**: 9 pellets, deadly up close, 16 shells to start (max 40).
+    - **Plasma launcher**: slow green bolts with a 5 m blast, 6 cells (max 16).
+    - **Rail gun**: a slug that pierces every body in line, 4 slugs (max 10).
+    - Ammo crates lie around the basin and inside, enemies drop ammo cells, big ones drop **med kits** (+45 health). An empty weapon falls back to the rifle.
+  - Health recovers slowly after 5 s without damage.
+  - Press [Z] on the pad (it has a cyan uplink beam) to beam up with the haul. When the clock runs out you are recalled automatically and keep the haul. If you go down, the emergency recall loses the haul and charges a 50 Cr medical fee. **ESC** or **P** pauses, and **Q** in the pause menu aborts without the haul.
+  - Controls on foot: **WASD** move, **mouse** look (or arrows / PgUp / PgDn), **left click / Ctrl** fire, **1-4 / wheel / Q** weapon, **E** use doors, **Shift** sprint, **Space** jump.
+  - Difficulty scales enemy damage, toughness and payouts. The ship waits safely in orbit while you are down.
+  - **Graphics**:
+    - **Lighting**: per-pixel GLSL lighting (sun, sky/ground ambient, rim light, eight point lights for muzzle flashes, blasts, bolts, relics, lamps, crystals and the pad, plus a helmet flashlight spot indoors).
+    - **Real-time sun shadows**: a 2048² shadow map covers 150 m around you, following you as you move. Troopers, creatures, the Kryll, trees, rocks, ruins, the factory and mission props all cast soft (filtered) shadows on the ground, on each other and on your gun. Farther out the baked shadows take over.
+    - **Materials**: tiling texture sets generated at load time, each with a normal map and roughness. The ground gets a set per biome: grass and soil with pebbles, wind-rippled sand, snow crust, cracked basalt, or spongy alien moss. There is also layered rock with fractures (cliffs, boulders, cave walls), riveted metal plates (the factory inside and out, wrecks, the pad) and bark. They tint the biome's own colours rather than replace them, and fade out with distance so they don't visibly repeat.
+    - **Rigged enemy models**: animated glTF models with their own normal, roughness/metal and glow maps, posed every frame (walk, run, attack, flinch, power-down). The crawler is a four-legged bladed walker, the brute mech a towering trilobite walker, and the drone a hovering eye. A new **war mech** comes in four looks (George, Leela, Mike, Stan): it plods in, fires three-shot laser bursts and punches up close. Models from Quaternius' Sci-Fi Essentials Kit and Animated Mech Pack (CC0). If the files are missing, the procedural models stand in.
+    - **Weapon models**: the guns in your hands are textured sci-fi models from the same kit. The laser is a rifle with a sight, the scatter gun a pump shotgun with glowing shell lights, the plasma launcher a chunky cut-down rifle frame with a glowing glass plasma cell and a ringed emitter and the rail gun a scoped long rifle. Their glow strips show the laser's heat, the plasma charge and whether the gun is loaded.
+    - **Interiors**: factory panels with seams and hazard stripes, cave rock with displaced walls, triplanar detail and bump, stalactites, glowing crystals and fungus, dark fog.
+    - **Terrain**: a smooth heightfield with soft shadows baked from the terrain and from every rock, ruin and tree, plus ambient occlusion and close-up bump detail.
+    - **Sky**: procedural, with clouds, a sun halo, stars on thin-atmosphere worlds, and a moon or a ringed gas giant hanging overhead.
+    - **Vegetation**: swaying grass and per-biome flora: pines and broadleaf trees, saguaro cacti, snow pines and ice spires, charred trees and steam vents, glowing giant mushrooms and tendrils.
+    - **Lakes**: water, lava (burns), acid (burns) or a walkable frozen lake.
+    - **Models**: drones (spinning rotors), crawlers, spitters and stalkers on animated legs, a walking Brute mech, jointed troopers (separate pelvis, armoured torso, helmeted head, arms, legs, boots and a per-type weapon: assault rifle, long rifle with scope, rotary cannon) posed by a skeleton: they turn and aim at you, walk with planted feet, kneel to aim (snipers), kick back with a muzzle flash when firing, flinch when hit and crumple backward when killed, the Kryll saucer and kryllings, turrets, pickups, the factory building and cave arch. All four weapons are modelled in first person with arms; the rifle coil glows from cyan to orange as it heats up, and weapons dip out and back in when you switch.
+    - **Post-processing**: bloom, grading, vignette, film grain, and colour fringing when you're hit.
+    - **Dev tool**: `ElitePC --surface-shots` renders every biome, the factory and cave inside and out, a Kryll, a line-up of enemies and the ground-mission props to `surface_*.png`.
+  - **Ground missions** (an objective panel top-left lists the jobs; cyan markers and radar blips show where they are, and a marker over the factory or cave door says when the job is inside):
+    - **Retrieve**: pick up a secure case and beam it up from the pad. If you go down or abort, it is lost.
+    - **Rescue**: kneeling captives in orange coveralls. Press **[E]** next to one and it is teleported to your ship at once, so freed captives count even if you have to be recalled.
+    - **Eliminate**: a named commander in red-trimmed heavy armour (about 3x the toughness), with bodyguards.
+    - **Sabotage**: press **[E]** at each marked point to arm a charge; the charges blink red and blow when you leave. Survey beacons work the same way.
+    - **Bug hunt**: a Kryll is guaranteed to arrive 25-45 s in; destroy it.
+    - **Purge**: kill a set number of hostiles in one trip.
+    - **Six new contracts** in the Cantina, all on rocky worlds: **Ground Raid** (retrieve), **Hostage Rescue**, **Ground Hit** (a named warlord), **Bug Hunt** (Seasoned+), **Sabotage** (plant charges in a factory) and **Clear the Site** (purge). They pay well, and accepting one fits a free **Human Teleport Unit** if you have none. Fly to the target world, follow the site arrow, press [Z], do the job, beam up, then dock there to get paid.
+    - **Existing missions with a ground leg**: about half of **Salvage** (cockpit voice recorder in the wreck field), **Search & Rescue** (survivors held on the ground), **Pirate Nest** (the gang's warlord in a factory), **Prospecting** (survey beacons in the caves) and **Wet Work** (the target's fixer) contracts add one, for extra pay. Story chapters too, when the target is a rocky world: **Act II** (the Persephone flight log, in the caves), **Act IV** (charges in Omega's warhead lab), **Act VI** (a Reaper mothership), **Station Zero III** (two cryo sleepers), **Crimson Vault II** (the vault keycards), **Leviathan II** (the rift hunters' chief) and the classic **Kryll Plans** (a cipher key). Both parts must be done before the mission can be turned in; the HUD switches to `TELEPORT DOWN [Z]` or `GROUND OP @ <SYSTEM>` when only the ground part is left.
+    - A mission world without a natural surface site gets a landing beacon while the job is open. Test saves `45`-`50_ground_*_here.json` start docked at the job's world.
+- **Distress calls** (random encounter, about 1 in 6 outside witchspace): a trader 3.5-4.5 km out is under attack by 1-3 pirates (up to 3 in lawless systems) and hails you with a MAYDAY. Kill every raider while it is still alive and it pays a reward (scaled by standing and difficulty), plus kill points and a little legal relief. If it dies, the raiders come for you. The pirates really shoot the trader, which is shown as `MAYDAY <SHIP>`.
+- **Main Story set pieces**: **Act III, "The Warden's Trial"**, is a ring race of 11 rings. An Omega Vulture and an Omega Wraith drop in behind you when the clock starts, and finishing in time earns the Warden's handshake. **Act V** is an escort: you bring the defector Kaelen's Bison into the station's safe space through 3 Omega waves, and the last wave brings the Union Corvette "Omega Inquisitor", which goes for the Bison while its Wraith comes for you. If the Bison dies the act fails, and you can take it again from a Cantina.
+- **Scanner sounds**: close-range scans pulse while they build, faster and higher-pitched as the lock firms up, and end with a signature sound. There are three voices: **ships** get a sonar ping and a two-bell confirm; **Kryll and alien life** (Kryll, the Seed Spire, the Monolith, the Leviathan) get a warbling two-voice answer with a breathy hiss and an eerie falling chord; **structures and objects** (probes, beacons, wrecks, derelict stations, canisters) get square-wave data chirps and a rising arpeggio. A jammed story scan adds static. `--audio-demo` renders all three after the Blue Danube, from about 38.6 s.
+- **Mission distances**: the Main Story moves further out with every act. Act I is 1 hyperspace jump from where you take it, Act II is 2 jumps, and so on up to Act VI at 6 jumps. The finale, Act VII, is in the **next galaxy**: accepting it fits a free Galactic Hyperdrive, and the target is one jump past the arrival point. Side-arc chapters go 1, 2, then 3 jumps out. Contracts are 1-3 jumps away; each extra jump adds 35% pay and more time on courier and medical timers. Offers show the jump count (`2 JUMPS | 11.3 LY`), and every hop is at most 7 LY, so you may need fuel on the way.
+- **Mission rewards scale with standing**: a Rookie earns 1/3 of the old rates, rising to full pay at Legend (Established 45%, Seasoned 60%, Veteran 80%). This applies to every contract, story act, side arc and classic mission.
+- **Commander Save/Load** in JSON (`saves\`). Every dock (GalCop station or special dock) also **autosaves** to `saves\<name>_autosave.json`, apart from your manual save, after mission payouts. It shows in the F9 load list as `<NAME>_AUTOSAVE`.
 
 ## Build & Run
 ```powershell
@@ -152,12 +210,16 @@ The game builds as a windowed Windows app (`WinExe`) with its own icon (`Assets/
 - **H / G**: Hyperspace / Galactic hyperspace — 3-second countdown while you keep flying; press again to abort (fuel / drive only used when the jump engages)
 - **F1 – F9**: Launch/Space, Market, Equip, 33-Ship Viewer, Galactic Chart, Short-Range Chart, Planet Data, Status, Cargo & Save
 - **F10 / F11 / F12**: Mute audio / Toggle CRT scanlines / Help overlay (all also on the **SET** settings screen)
+- **P**: Pause
+- **Z**: Teleport down when a surface site is locked (Human Teleport Unit); on the ground, beam up from the pad
+- **On foot**: WASD move, mouse look, left click fire, 1-4 / wheel weapons, E use, Shift sprint, Space jump, Z beam up, Esc or P pause
 
 ## License
 - **Code**: GNU General Public License v3.0 or later (GPL-3.0-or-later), see [`LICENSE`](LICENSE). You may use,
   study, share and change it, but anything you distribute that is based on it must also be released under the GPL,
   with its source code.
 - **Artwork** in `Assets/` (AI-generated images, icons): CC BY-NC 4.0, see [`ASSETS-LICENSE.md`](ASSETS-LICENSE.md).
+- **3D models** in `Assets/Models/` (ground-mode enemies, war mechs and weapons) are CC0 1.0 by Quaternius, see [`Assets/Models/CREDITS.md`](Assets/Models/CREDITS.md).
 - *The Blue Danube* (Johann Strauss II, 1866) is in the public domain; the in-game rendition is synthesised by this project.
 
 ## Credits and respect

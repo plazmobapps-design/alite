@@ -74,7 +74,9 @@ public static partial class MissionEngine
         MissionCategory.PirateToll, MissionCategory.CustomsRun, MissionCategory.BeaconChain, MissionCategory.SalvageTow,
         MissionCategory.ReconSurvey, MissionCategory.OutpostDefense, MissionCategory.RingRace,
         MissionCategory.MiningContract, MissionCategory.DebrisRun, MissionCategory.CaptureAlive, MissionCategory.DecoyBounty,
-        MissionCategory.TailCourier, MissionCategory.DoubleCross
+        MissionCategory.TailCourier, MissionCategory.DoubleCross,
+        MissionCategory.GroundRetrieval, MissionCategory.HostageRescue, MissionCategory.WarlordHit,
+        MissionCategory.BugHunt, MissionCategory.GroundSabotage, MissionCategory.SitePurge
     ];
 
     public static bool IsProceduralContract(MissionInstance m) =>
@@ -133,6 +135,10 @@ public static partial class MissionEngine
             [MissionCategory.MiningContract] = 0.8f,
             [MissionCategory.DebrisRun] = 0.7f,
             [MissionCategory.DoubleCross] = 0.6f,
+            // On-foot ground contracts
+            [MissionCategory.GroundRetrieval] = 0.8f,
+            [MissionCategory.HostageRescue] = 0.7f,
+            [MissionCategory.SitePurge] = 0.6f,
         };
         if (tier >= 2)
         {
@@ -147,6 +153,9 @@ public static partial class MissionEngine
             if (tier >= 3) w[MissionCategory.OutpostDefense] = 0.8f;
             w[MissionCategory.PirateNest] = 0.8f;
             w[MissionCategory.ConvoyEscort] = 0.9f;
+            w[MissionCategory.WarlordHit] = 0.7f;
+            w[MissionCategory.GroundSabotage] = 0.6f;
+            if (tier >= 3) w[MissionCategory.BugHunt] = 0.7f;
             if (sys.Government <= 1 || cmd.Status != LegalStatus.Clean)
                 w[MissionCategory.Assassination] = cmd.Status == LegalStatus.Fugitive ? 1.6f : 0.9f;
         }
@@ -160,6 +169,7 @@ public static partial class MissionEngine
             Add(MissionCategory.SearchAndRescue, 0.4f); Add(MissionCategory.Assassination, 0.5f); Mul(MissionCategory.VipTransport, 0.5f);
             Add(MissionCategory.PirateToll, 0.5f); Add(MissionCategory.RockAmbush, 0.4f); Add(MissionCategory.RunnerBounty, 0.4f);
             Add(MissionCategory.CaptureAlive, 0.4f); Add(MissionCategory.DoubleCross, 0.4f); Add(MissionCategory.DecoyBounty, 0.3f);
+            Add(MissionCategory.HostageRescue, 0.4f); Add(MissionCategory.WarlordHit, 0.4f); Add(MissionCategory.SitePurge, 0.3f);
         }
         else if (sys.Government >= 5) // Confederacy, Democracy, Corporate State
         {
@@ -253,7 +263,8 @@ public static partial class MissionEngine
         int jitter = rng.Next(64);
         // Contracts reach 1-3 hyperspace jumps out; longer routes pay more and get more time
         int wantJumps = 1 + rng.Next(3);
-        var dest = PickSystemAtJumps(sys, systems, wantJumps, s => cat switch
+        bool groundJob = IsGroundContract(cat);
+        var dest = PickSystemAtJumps(sys, systems, wantJumps, s => (groundJob && !CanHostGroundOp(s) ? -100000 : 0) + cat switch
         {
             MissionCategory.Smuggling => s.Government * 100 + ((s.Seed0 ^ jitter) & 31),
             MissionCategory.BountyHunt or MissionCategory.PirateNest or MissionCategory.Assassination or MissionCategory.SearchAndRescue
@@ -268,7 +279,7 @@ public static partial class MissionEngine
             MissionCategory.VipTransport or MissionCategory.PassengerCharter => s.DisplayTechLevel * 10 + s.Government * 8 + (jitter & 15),
             _ => (s.Seed0 ^ (jitter * 977)) & 127
         }, pickRank: slot % 3);
-        if (dest == null) return null;
+        if (dest == null || (groundJob && !CanHostGroundOp(dest))) return null;
 
         double ly = StarSystem.DistanceLightYears(sys, dest);
         int jumps = Math.Max(1, JumpsBetween(sys, dest, systems));
@@ -738,15 +749,25 @@ public static partial class MissionEngine
                 break;
             }
             default:
+                if (groundJob)
+                {
+                    if (!BuildGroundContract(cat, m, tok, rng, tier, first, dest, out code, out bodies, out successes, out basePay))
+                        return null;
+                    break;
+                }
                 if (!BuildMechanicContract(cmd, cat, m, tok, rng, tier, raider, boss, first, sys, dest, systems,
                         out code, out bodies, out successes, out basePay))
                     return null;
                 break;
         }
 
-        // Pay: base x distance x standing multiplier, plus a danger premium per hostile ship
+        // Some existing contracts get an on-foot leg at the target world
+        bool groundLeg = !groundJob && MaybeAttachContractGround(m, cat, sys, dest, slot, jitter, tok);
+
+        // Pay: base x distance x standing multiplier, plus a danger premium per hostile ship (and for a ground leg)
         int hostiles = HostileCount(m);
-        float pay = basePay * (1f + (float)ly * 0.15f) * (1f + extraJumps * 0.35f) * mult + hostiles * 120f * mult;
+        float pay = basePay * (1f + (float)ly * 0.15f) * (1f + extraJumps * 0.35f) * mult + hostiles * 120f * mult
+            + (groundLeg ? 280f * mult : 0f);
         m.RewardCreditsTenths = (long)Math.Round(pay) * 10;
         if (m.RewardKillPoints <= 0) m.RewardKillPoints = 1 + (tier >= 3 ? 1 : 0);
         m.MissionId = $"SIDE_{code}_{cmd.GalaxyNumber}_{sys.Index}_{slot}_{dest.Index}";
@@ -755,11 +776,13 @@ public static partial class MissionEngine
         // Briefing: patron mannerism + situation + threat on the lane + local colour
         string voice = Pick(rng, SpeciesVoice(species));
         string body = FillTokens(Pick(rng, bodies), tok);
-        string threat = ThreatLine(m, rng);
+        string threat = groundJob ? "" : ThreatLine(m, rng);
         m.BriefingText = $"*{voice}* \"{body}{(threat.Length > 0 ? " " + threat : "")}\"";
+        string ground = (groundLeg ? " " + ContractGroundFlavour(m) : "") + (m.GroundTask != SurfaceTask.None ? " " + GroundBriefLine(m) : "");
         string lore = LocalLore(dest);
-        if (lore.Length > 0 && m.BriefingText.Length + lore.Length < 470)
+        if (lore.Length > 0 && m.BriefingText.Length + lore.Length + ground.Length < 470)
             m.BriefingText += " " + lore;
+        m.BriefingText += ground;
         tok["target"] = tok.GetValueOrDefault("target", m.TargetCallsign);
         tok["cargo"] = tok.GetValueOrDefault("cargo", m.QuestCargoLabel);
         tok["vip"] = tok.GetValueOrDefault("vip", "your passenger");

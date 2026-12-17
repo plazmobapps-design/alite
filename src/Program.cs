@@ -31,6 +31,9 @@ public static class Program
         string shipsPath = Path.Combine(baseDir, "Assets", "ships");   // only its folder (Assets) is used now: the fleet is built in code
         string savesDir = Path.Combine(baseDir, "saves");
 
+        if (args.Contains("--surface-shots"))
+            return RenderSurfaceShots();
+
         if (args.Contains("--create-mission-saves"))
         {
             int flagIdx = Array.IndexOf(args, "--create-mission-saves");
@@ -170,7 +173,7 @@ public static class Program
         // 4. Verify Market & Equipment math
         var market = MarketDatabase.GenerateMarket(lave, 0x1A);
         Assert(market.Length == 17, "Expected 17 commodities");
-        Assert(MarketDatabase.Equipment.Length == 15, "Expected 15 equipment entries");
+        Assert(MarketDatabase.Equipment.Length == 16, "Expected 16 equipment entries");
         Console.WriteLine($"[PASS] Market & Equipment verified (Labe Food = {MarketDatabase.FormatCredits(market[0].PriceTenths)}, Avail={market[0].Available}t).");
 
         // 5. Verify Commander Save/Load round-trip (including Male & Female profiles)
@@ -750,6 +753,7 @@ public static class Program
                 var chEnd = arcOffers.First(o => o.StoryArcId == arcId && o.ArcChapter == chTarget);
                 Assert(MissionEngine.AcceptOffer(sCmd, chEnd, out _), $"Failed to accept {arcId} Ch.{chTarget}");
                 chEnd.MissionTemplate!.IsReadyToTurnIn = true;
+                chEnd.MissionTemplate.GroundDone = true;   // its ground leg (if any) is covered by the ground tests
                 var endRecs = new List<MissionCompletionRecord>();
                 MissionEngine.OnDocked(sCmd, galaxy0[chEnd.TargetSystemIndex], sWorld, endRecs);
                 if (arcId == "ROMANCE")
@@ -791,6 +795,11 @@ public static class Program
             Assert(loaded.SelectedSystemIndex >= 0 && loaded.SelectedSystemIndex < 256, $"Invalid target in {expectedSave}");
             if (expectedSave.Contains("ending_choice"))
                 Assert(loaded.PendingEndingChoice, $"{expectedSave} should have PendingEndingChoice = true");
+            else if (expectedSave.Contains("surface_"))
+                Assert(loaded.HasHumanTeleport && SpaceWorld.SystemHasLandingSite(galaxy0[loaded.CurrentSystemIndex]), $"{expectedSave} should have a teleport unit at a surface-site system");
+            else if (expectedSave.Contains("_ground_"))
+                Assert(loaded.HasHumanTeleport && loaded.ActiveMissions.Any(m => m.GroundTask != SurfaceTask.None && m.GroundSystemIndex == loaded.CurrentSystemIndex),
+                    $"{expectedSave} should be docked at its ground-op world with a teleport unit");
             else if (expectedSave.Contains("trumbles"))
                 Assert(loaded.TrumbleCount > 0 && loaded.CargoHold[0] > 0, $"{expectedSave} should have Trumbles + Food cargo");
             else
@@ -837,6 +846,9 @@ public static class Program
             Assert(hWorld.PlayerShipCollisionCount == 0, $"{hType} rammed a head-on charging player ({hWorld.PlayerShipCollisionCount} hits)");
         }
         Console.WriteLine("[PASS] Dogfight AI: attack runs, break-offs & collision avoidance verified.");
+
+        RunSurfaceVerification(blueprints, galaxy0);
+        RunGroundMissionVerification(blueprints, galaxy0);
 
         string demoWav = Path.Combine(Path.GetTempPath(), "alite_audio_verify.wav");
         var aud = AudioSynth.RenderDemoWav(demoWav);
@@ -914,6 +926,619 @@ public static class Program
             report.Append($"{name}: {(crash ? $"CRASHED at {t:F1}s dist={st.Position.Length():F0} R={st.Blueprint.BoundingRadius:F0} slotZ={w.DebugSlotZ(st):F0} msg={w.StatusMessage}" : ok ? $"docked {t:F0}s" : "timeout")}; ");
         }
         return (docked, crashed, report.ToString());
+    }
+
+    private static void RunSurfaceVerification(IReadOnlyDictionary<ShipType, ShipBlueprint> blueprints, StarSystem[] galaxy)
+    {
+        // Sites: rocky worlds only, roughly 3 in 5 of them
+        int sites = galaxy.Count(SpaceWorld.SystemHasLandingSite);
+        Assert(galaxy.Where(SpaceWorld.SystemHasLandingSite).All(sy => SpaceWorld.PlanetBiome(sy) != 1), "Gas giants must not have surface sites");
+        Assert(sites > galaxy.Length / 4 && sites < galaxy.Length * 3 / 4, $"Surface sites on {sites}/{galaxy.Length} systems");
+        var tele = MarketDatabase.Equipment.Single(e => e.Id == EquipmentId.HumanTeleport);
+        Assert(tele.PriceTenths == 60000, "Human Teleport Unit costs 6000 Cr");
+
+        var siteSys = galaxy.First(SpaceWorld.SystemHasLandingSite);
+        using (var sAudio = new AudioSynth())
+        {
+            var w = new SpaceWorld(blueprints, sAudio);
+            w.LaunchFromStation(siteSys);
+            Assert(w.HasLandingSite, "Site system should place a landing site");
+            Assert(MathF.Abs(Vector3.Distance(w.LandingSitePos, w.PlanetPos) - w.PlanetRadius) < 1f, "Site sits on the planet surface");
+            Assert(!w.CanTeleportDown, $"Teleport must not lock from the station ({w.LandingSiteDistance:F0} m)");
+            w.MoveToLandingSiteForTest(1500f);
+            Assert(w.CanTeleportDown && MathF.Abs(w.LandingSiteDistance - 1500f) < 1f, "Teleport locks 1.5 km above the site");
+            w.ApplyWorldRotation(Quaternion.CreateFromAxisAngle(Vector3.Normalize(new Vector3(0.3f, 1f, 0.2f)), 0.8f));
+            Assert(MathF.Abs(w.LandingSiteDistance - 1500f) < 1f && MathF.Abs(Vector3.Distance(w.LandingSitePos, w.PlanetPos) - w.PlanetRadius) < 1f,
+                "Site turns with the world");
+            var giant = galaxy.First(sy => SpaceWorld.PlanetBiome(sy) == 1);
+            w.EnterSystemAfterHyperspace(giant);
+            Assert(!w.HasLandingSite && !w.CanTeleportDown, "Gas giant: no site");
+            w.EnterSystemAfterHyperspace(siteSys, witchspaceMisjump: true);
+            Assert(!w.HasLandingSite, "Witchspace: no site");
+        }
+
+        var cmd = CommanderState.CreateDefault("GROUNDER", CommanderGender.Female);
+        cmd.HasHumanTeleport = true;
+        cmd.CurrentSystemIndex = siteSys.Index;
+        static void Run(SurfaceExpedition ex, float seconds, SurfaceInput input)
+        {
+            for (float t = 0f; t < seconds && !ex.Finished; t += 0.02f) ex.Update(0.02f, input);
+        }
+
+        // Terrain agrees with its grid and the pad is flat
+        var ex = new SurfaceExpedition(siteSys, cmd, seedOverride: 3);
+        var ter = ex.Terrain;
+        int g = 40;
+        float vx = -SurfaceTerrain.Half + g * SurfaceTerrain.Cell, vz = -SurfaceTerrain.Half + 70 * SurfaceTerrain.Cell;
+        Assert(MathF.Abs(ter.HeightAt(vx, vz) - ter.Heights[70 * SurfaceTerrain.N + g]) < 0.01f, "Height samples match the mesh grid");
+        float padH = ter.HeightAt(0f, 0f);
+        Assert(MathF.Abs(ter.HeightAt(6f, -5f) - padH) < 0.6f, "Pad area is flat");
+        Assert(ex.AtPad && ex.TimeLeft == SurfaceExpedition.MaxTime && ex.Relics.Count >= 3 && ex.AliveEnemies >= 4,
+            $"Expedition starts at the pad with relics and hostiles ({ex.Relics.Count} relics, {ex.AliveEnemies} hostiles)");
+        Assert(ex.Props.Any(pp => pp.Kind == SurfacePropKind.Pillar), "Ruins ring the relic caches");
+
+        // Walk forward: the player moves and stays on the ground
+        ex.Enemies.Clear();
+        Run(ex, 2f, new SurfaceInput { Move = new Vector2(0f, 1f) });
+        Assert(ex.Pos.Z > 8f && MathF.Abs(ex.Pos.Y - ter.HeightAt(ex.Pos.X, ex.Pos.Z)) < 0.3f, $"Walking moves the commander along the ground ({ex.Pos})");
+        // Mouse right turns right
+        float yaw0 = ex.Yaw;
+        Run(ex, 0.02f, new SurfaceInput { Look = new Vector2(0.3f, 0f) });
+        Assert(Vector3.Dot(ex.FlatForward, new Vector3(-MathF.Cos(yaw0), 0f, MathF.Sin(yaw0))) > 0.2f, "Look right turns toward screen-right");
+
+        // Shooting a crawler dead
+        ex.BeamInTimer = 0f;
+        var crawler = ex.SpawnEnemy(SurfaceEnemyKind.Crawler, ex.Pos.X + 3f, ex.Pos.Z + 14f);
+        for (int i = 0; i < 400 && crawler.Alive; i++)
+        {
+            Vector3 d = crawler.Center - ex.Eye;
+            ex.Yaw = MathF.Atan2(d.X, d.Z);
+            ex.Pitch = MathF.Atan2(d.Y, new Vector2(d.X, d.Z).Length());
+            ex.Heat = 0f;
+            ex.Update(0.02f, new SurfaceInput { Fire = true });
+        }
+        Assert(!crawler.Alive && ex.Kills == 1 && ex.BountyCashTenths > 0, "Rifle kills a crawler and pays its bounty");
+
+        // Overheat
+        ex.Heat = 0f;
+        bool overheated = false;
+        for (int i = 0; i < 200 && !overheated; i++) { ex.Update(0.02f, new SurfaceInput { Fire = true, Look = new Vector2(0f, 0.01f) }); overheated |= ex.Overheated; }
+        Assert(overheated, "Continuous fire overheats the rifle");
+
+        // Enemy bolt hits
+        float hp0 = ex.Hp;
+        ex.Bolts.Add(new SurfaceBolt { Pos = ex.Pos + new Vector3(0f, 1f, 1.5f), Vel = new Vector3(0f, 0f, -30f), Life = 2f, Damage = 9f });
+        Run(ex, 0.3f, default);
+        Assert(ex.Hp < hp0 && ex.DamageFlash > 0f, "Drone bolts hurt");
+
+        // Relic pickup
+        var relic = ex.Relics[0];
+        ex.Pos = relic.Pos;
+        Run(ex, 0.05f, default);
+        Assert(relic.Taken && ex.RelicsTaken == 1 && ex.RelicCashTenths == relic.ValueTenths, "Walking onto a cache secures the relic");
+
+        // Recall away from the pad is refused
+        Run(ex, 0.05f, new SurfaceInput { Recall = true });
+        Assert(ex.End == SurfaceEnd.None, "Can't beam up away from the pad");
+
+        // The basin walls hold
+        ex.Pos = new Vector3(SurfaceTerrain.Half - 60f, 0f, 0f) with { Y = ter.HeightAt(SurfaceTerrain.Half - 60f, 0f) };
+        ex.Yaw = MathF.PI * 0.5f;   // facing +X
+        Run(ex, 30f, new SurfaceInput { Move = new Vector2(0f, 1f), Sprint = true });
+        Assert(ex.Pos.X <= SurfaceTerrain.Half - 13.9f, "Basin walls keep the commander in");
+
+        // Ten-minute limit: auto-recall keeps the haul
+        long cash0 = cmd.CashTenths;
+        ex.TimeLeft = 0.5f;
+        Run(ex, 4f, default);
+        Assert(ex.End == SurfaceEnd.TimeUp && ex.Finished, $"Clock runs out into an auto-recall ({ex.End})");
+        long haul = ex.TotalCashTenths;
+        string sum = ex.ApplyResult(cmd, siteSys.Index);
+        Assert(cmd.CashTenths == cash0 + haul && cmd.SurfaceExpeditions == 1 && sum.Contains("EXPEDITION COMPLETE"), "Haul is banked after the recall");
+        Assert(!SurfaceExpedition.RelicsReady(cmd, siteSys.Index), "Site's relics need time to come back");
+        var clean = new SurfaceExpedition(siteSys, cmd, seedOverride: 4);
+        Assert(!clean.RelicsAvailable && clean.Relics.Count == 0 && clean.AliveEnemies > 0, "Picked-clean site still has hostiles but no relics");
+        cmd.JumpsMade += 5;
+        Assert(SurfaceExpedition.RelicsReady(cmd, siteSys.Index), "Relics return after 5 jumps");
+
+        // Beaming up at the pad ends the trip at once
+        var ex2 = new SurfaceExpedition(siteSys, cmd, seedOverride: 6);
+        Run(ex2, 0.05f, new SurfaceInput { Recall = true });
+        Assert(ex2.End == SurfaceEnd.Recalled, "[Z] on the pad beams up");
+        Run(ex2, 2f, default);
+        Assert(ex2.Finished, "Beam-out completes");
+
+        // Death: emergency recall, haul lost, medical fee
+        var ex3 = new SurfaceExpedition(siteSys, cmd, seedOverride: 7);
+        ex3.BeamInTimer = 0f;
+        ex3.Pos = ex3.Relics[0].Pos;
+        Run(ex3, 0.05f, default);
+        Assert(ex3.RelicsTaken == 1, "Grabbed a relic before dying");
+        ex3.Enemies.Clear();
+        for (int i = 0; i < 3; i++) ex3.SpawnEnemy(SurfaceEnemyKind.Crawler, ex3.Pos.X + 0.5f * i, ex3.Pos.Z + 1f);
+        Run(ex3, 30f, default);
+        Assert(ex3.End == SurfaceEnd.Died && ex3.Finished, $"Crawlers can kill the commander ({ex3.End}, hp {ex3.Hp:F0})");
+        long cash1 = cmd.CashTenths;
+        ex3.ApplyResult(cmd, siteSys.Index);
+        Assert(cmd.CashTenths == cash1 - Math.Min(cash1, 500L), "Death loses the haul and costs a medical fee");
+
+        // Abort from the pause menu
+        var ex4 = new SurfaceExpedition(siteSys, cmd, seedOverride: 8);
+        ex4.Pos = ex4.Relics[0].Pos;
+        Run(ex4, 0.05f, default);
+        ex4.Abort();
+        Run(ex4, 2f, default);
+        long cash2 = cmd.CashTenths;
+        ex4.ApplyResult(cmd, siteSys.Index);
+        Assert(ex4.End == SurfaceEnd.Aborted && cmd.CashTenths == cash2, "Abort leaves the haul behind");
+
+        // Liquids: lava burns, the frozen lake holds, the pad is always dry
+        foreach (int lb in new[] { 0, 3, 4, 5 })
+        {
+            var ls = galaxy.First(sy => SpaceWorld.SystemHasLandingSite(sy) && SpaceWorld.PlanetBiome(sy) == lb);
+            var lx = new SurfaceExpedition(ls, cmd, seedOverride: 9);
+            Assert(lx.Terrain.HasLiquid && lx.Terrain.LiquidLevel < lx.PadPos.Y - 1f, $"Biome {lb} has a lake below the pad");
+            Assert(!lx.InLiquid(lx.Pos), $"Biome {lb}: pad is dry");
+            Vector3? wet = null;
+            for (float zz = -250f; zz < 250f && wet == null; zz += 4f)
+                for (float xx = -250f; xx < 250f && wet == null; xx += 4f)
+                    if (lx.Terrain.HeightAt(xx, zz) < lx.Terrain.LiquidLevel - 0.3f) wet = new Vector3(xx, lx.Terrain.HeightAt(xx, zz), zz);
+            Assert(wet != null, $"Biome {lb}: lake exists");
+            if (lb == 3)
+                Assert(MathF.Abs(lx.Terrain.WalkHeightAt(wet!.Value.X, wet.Value.Z) - lx.Terrain.LiquidLevel) < 0.01f && !lx.InLiquid(wet.Value), "Frozen lake is walkable");
+            if (lb == 4)
+            {
+                lx.BeamInTimer = 0f;
+                lx.Enemies.Clear();
+                lx.Pos = wet!.Value;
+                Run(lx, 1f, default);
+                Assert(lx.Hp < 90f, $"Lava burns ({lx.Hp:F0})");
+            }
+        }
+
+        // Interiors: connected, reachable, solid walls, and the flow field leads back to the door
+        var zx = new SurfaceExpedition(siteSys, cmd, seedOverride: 12);
+        zx.BeamInTimer = 0f;
+        foreach (var inter in new[] { zx.Factory, zx.Cave })
+        {
+            string nm = inter.Kind.ToString();
+            Assert(inter.FloorCells >= 60, $"{nm}: enough floor ({inter.FloorCells} cells)");
+            Assert(!inter.SolidAt(inter.EntrancePos.X, inter.EntrancePos.Z) && !inter.SolidAt(inter.RelicPos.X, inter.RelicPos.Z), $"{nm}: entrance and relic are on open floor");
+            Assert(Vector2.Distance(new(inter.EntrancePos.X, inter.EntrancePos.Z), new(inter.ExitPos.X, inter.ExitPos.Z)) < inter.Cell * 1.6f, $"{nm}: exit is right by the entrance");
+            Assert(inter.CeilAt(inter.EntrancePos.X, inter.EntrancePos.Z) - inter.FloorAt(inter.EntrancePos.X, inter.EntrancePos.Z) > 2.4f, $"{nm}: headroom at the entrance");
+            inter.UpdateFlow(inter.EntrancePos);
+            Vector3 walker = inter.RelicPos;
+            for (int i = 0; i < 2000 && Vector2.Distance(new(walker.X, walker.Z), new(inter.EntrancePos.X, inter.EntrancePos.Z)) > inter.Cell; i++)
+            {
+                Vector3 fd = inter.FlowDir(walker);
+                if (fd == Vector3.Zero) fd = Vector3.Normalize(inter.EntrancePos - walker);
+                walker = inter.Collide(walker + fd * 0.3f, 0.4f);
+            }
+            Assert(Vector2.Distance(new(walker.X, walker.Z), new(inter.EntrancePos.X, inter.EntrancePos.Z)) <= inter.Cell, $"{nm}: flow field leads from the relic back to the door");
+            Assert(!inter.LineOfSight(new Vector3(inter.Cell * 0.5f, 1.5f, inter.EntrancePos.Z), new Vector3(inter.W * inter.Cell - 1f, 1.5f, inter.EntrancePos.Z)) || inter.Kind == SurfaceZone.Cave,
+                $"{nm}: walls block sight across the building");
+            int solidI = -1, solidJ = -1;
+            for (int j = 1; j < inter.H - 1 && solidI < 0; j++)
+                for (int i = 1; i < inter.W - 1; i++)
+                    if (!inter.IsOpen(i, j) && (inter.IsOpen(i - 1, j) || inter.IsOpen(i + 1, j))) { solidI = i; solidJ = j; break; }
+            // A body overlapping the wall face from the open side gets pushed back out
+            bool fromLeft = inter.IsOpen(solidI - 1, solidJ);
+            float face = fromLeft ? solidI * inter.Cell : (solidI + 1) * inter.Cell;
+            Vector3 overlap = new(face + (fromLeft ? -0.15f : 0.15f), 1f, (solidJ + 0.5f) * inter.Cell);
+            Vector3 pushed = inter.Collide(overlap, 0.4f);
+            Assert(MathF.Abs(pushed.X - face) >= 0.39f && !inter.SolidAt(pushed.X, pushed.Z), $"{nm}: collision pushes a body out of the wall");
+            Assert(inter.Raycast(inter.EntrancePos + new Vector3(0f, 1.6f, 0f), -Vector3.UnitY, 10f) < 2f, $"{nm}: floor stops rays");
+        }
+
+        // Doors: walk into the factory, back out, into the cave
+        zx.Pos = zx.FactoryDoor with { Y = ter.WalkHeightAt(zx.FactoryDoor.X, zx.FactoryDoor.Z) };
+        zx.Pos = zx.FactoryDoor with { Y = zx.Terrain.WalkHeightAt(zx.FactoryDoor.X, zx.FactoryDoor.Z) };
+        Run(zx, 0.05f, default);
+        Assert(zx.UsePrompt.Contains("FACTORY"), $"Door prompt by the factory ('{zx.UsePrompt}')");
+        zx.Update(0.02f, new SurfaceInput { Use = true });
+        Assert(zx.Zone == SurfaceZone.Factory && zx.Interior == zx.Factory && Vector3.Distance(zx.Pos, zx.Factory.EntrancePos) < 1.5f, "[E] at the door walks into the factory");
+        Assert(zx.AliveEnemies > 0 && zx.Enemies.Any(e => e.Alive && e.Zone == SurfaceZone.Factory && e.Kind == SurfaceEnemyKind.Brute), "Factory is guarded, the Brute holds the core");
+        Assert(zx.Relics.Any(r => r.Zone == SurfaceZone.Factory && r.Kind == 1) && zx.Relics.Any(r => r.Zone == SurfaceZone.Cave && r.Kind == 2), "Reactor core and crystal heart wait inside");
+        zx.Hp = 100f;
+        zx.Pos = zx.Factory.ExitPos;
+        zx.Update(0.02f, new SurfaceInput { Use = true });
+        Assert(zx.Zone == SurfaceZone.Surface && Vector2.Distance(new(zx.Pos.X, zx.Pos.Z), new(zx.FactoryDoor.X, zx.FactoryDoor.Z)) < 5f, "[E] at the exit goes back outside the factory");
+        zx.Pos = zx.CaveMouth;
+        zx.Update(0.02f, new SurfaceInput { Use = true });
+        Assert(zx.Zone == SurfaceZone.Cave && zx.Enemies.Any(e => e.Alive && e.Zone == SurfaceZone.Cave && e.Kind == SurfaceEnemyKind.Swarmer), "Cave mouth leads into a nest");
+        zx.Hp = 100f;
+        var coreRelic = zx.Relics.First(r => r.Zone == SurfaceZone.Cave);
+        long beforeHeart = zx.RelicCashTenths;
+        zx.Pos = coreRelic.Pos;
+        Run(zx, 0.05f, default);
+        Assert(coreRelic.Taken && zx.RelicCashTenths == beforeHeart + coreRelic.ValueTenths, "Crystal heart can be taken");
+        zx.Pos = zx.Cave.ExitPos;
+        zx.Update(0.02f, new SurfaceInput { Use = true });
+        Assert(zx.Zone == SurfaceZone.Surface, "Back out of the cave");
+
+        // Weapons on the pad against fixed sentry turrets
+        var wx = new SurfaceExpedition(siteSys, cmd, seedOverride: 13);
+        wx.BeamInTimer = 0f;
+        wx.Enemies.Clear();
+        wx.Pos = wx.PadPos;
+        wx.Yaw = 0f;
+        wx.Pitch = -0.04f;
+        SurfaceEnemy Turret(float d)
+        {
+            var e = wx.SpawnEnemy(SurfaceEnemyKind.Turret, wx.Pos.X, wx.Pos.Z + d);
+            e.Pos = new Vector3(wx.Pos.X, wx.Pos.Y + 0.1f, wx.Pos.Z + d);
+            e.FireCd = 999f;
+            return e;
+        }
+        var t1 = Turret(7f);
+        var t2 = Turret(12f);
+        Run(wx, 0.05f, new SurfaceInput { SelectWeapon = 4 });
+        Assert(wx.Weapon == SurfaceWeapon.Rail && wx.SwitchTimer > 0f, "Key 4 picks the rail gun");
+        Run(wx, 0.4f, default);
+        int rail0 = wx.Ammo[3];
+        Run(wx, 0.04f, new SurfaceInput { Fire = true });
+        Assert(wx.Ammo[3] == rail0 - 1 && t1.Hp < t1.MaxHp && t2.Hp < t2.MaxHp, $"Rail slug pierces both turrets ({t1.Hp:F0}/{t2.Hp:F0})");
+        Assert(wx.Fx.Any(f => f.Kind == 7), "Rail leaves a beam");
+        t1.Hp = t1.MaxHp; t2.Hp = t2.MaxHp;
+        Run(wx, 0.05f, new SurfaceInput { SelectWeapon = 2 });
+        Run(wx, 1.6f, default);
+        int sc0 = wx.Ammo[1];
+        Run(wx, 0.04f, new SurfaceInput { Fire = true });
+        Assert(wx.Weapon == SurfaceWeapon.Scatter && wx.Ammo[1] == sc0 - 1 && t1.MaxHp - t1.Hp > 2f * (t2.MaxHp - t2.Hp),
+            $"Scatter pellets mostly stop at the first body ({wx.Weapon}, ammo {wx.Ammo[1]}/{sc0}, {t1.Hp:F0}/{t1.MaxHp:F0}, {t2.Hp:F0}/{t2.MaxHp:F0})");
+        t1.Alive = false;
+        t2.Hp = t2.MaxHp;
+        Run(wx, 0.05f, new SurfaceInput { SelectWeapon = 3 });
+        Run(wx, 1.0f, default);
+        Run(wx, 0.04f, new SurfaceInput { Fire = true });
+        Assert(wx.Bolts.Any(b => b.Kind == 3), "Plasma launcher fires a bolt");
+        Run(wx, 1.2f, default);
+        Assert(t2.Hp < t2.MaxHp && !wx.Bolts.Any(b => b.Kind == 3) && wx.Fx.Any(f => f.Kind == 4), $"Plasma bolt detonates on the turret ({t2.Hp:F0}/{t2.MaxHp:F0})");
+        wx.Ammo[2] = 0;
+        Run(wx, 1.2f, new SurfaceInput { Fire = true });
+        Assert(wx.Weapon == SurfaceWeapon.Laser, "Empty launcher falls back to the laser rifle");
+        wx.Update(0.02f, new SurfaceInput { CycleWeapon = 1 });
+        Assert(wx.Weapon == SurfaceWeapon.Scatter, "Wheel skips to the next loaded weapon");
+        int ammoBefore = wx.Ammo[1];
+        var crate = new SurfacePickup { Zone = SurfaceZone.Surface, Kind = 0, Pos = wx.Pos };
+        wx.Pickups.Add(crate);
+        Run(wx, 0.05f, default);
+        Assert(crate.Taken && wx.Ammo[1] > ammoBefore, "Ammo crate refills");
+        wx.Hp = 40f;
+        var kit = new SurfacePickup { Zone = SurfaceZone.Surface, Kind = 2, Pos = wx.Pos };
+        wx.Pickups.Add(kit);
+        Run(wx, 0.05f, default);
+        Assert(kit.Taken && wx.Hp > 80f, "Med kit heals");
+
+        // Every enemy type runs its AI in every zone without falling through the world
+        foreach (var zone in new[] { SurfaceZone.Surface, SurfaceZone.Factory, SurfaceZone.Cave })
+        {
+            var ax = new SurfaceExpedition(siteSys, cmd, seedOverride: 14);
+            ax.BeamInTimer = 0f;
+            if (zone != SurfaceZone.Surface) ax.EnterZone(zone);
+            ax.Enemies.Clear();
+            Vector3 c0 = zone == SurfaceZone.Surface ? ax.Pos + new Vector3(0f, 0f, 14f) : ax.Interior!.RelicPos;
+            foreach (var kind in Enum.GetValues<SurfaceEnemyKind>())
+                ax.SpawnEnemy(kind, c0.X, c0.Z, zone);
+            for (int i = 0; i < 300; i++) { ax.Hp = 100f; ax.Update(0.02f, default); }
+            foreach (var e in ax.Enemies.Where(e => e.Alive))
+            {
+                float floor = ax.FloorAt(e.Pos.X, e.Pos.Z);
+                Assert(float.IsFinite(e.Pos.X) && e.Pos.Y >= floor - 0.6f, $"{zone}: {e.Kind} stays above the floor ({e.Pos.Y:F1} vs {floor:F1})");
+                if (zone != SurfaceZone.Surface) Assert(!ax.Interior!.SolidAt(e.Pos.X, e.Pos.Z), $"{zone}: {e.Kind} stays out of the walls");
+            }
+        }
+
+        // Humanoids and the sniper: tracers, charge-up, cloaked stalkers
+        var hx = new SurfaceExpedition(siteSys, cmd, seedOverride: 15);
+        hx.BeamInTimer = 0f;
+        hx.Enemies.Clear();
+        hx.Pos = hx.PadPos;
+        var raider = hx.SpawnEnemy(SurfaceEnemyKind.Raider, hx.Pos.X + 12f, hx.Pos.Z);
+        raider.FireCd = 0f;
+        Assert(raider.IsHumanoid && !raider.Flies, "Raiders are humanoid troopers");
+        for (int i = 0; i < 50 && !hx.Bolts.Any(b => b.Kind == 6); i++) { hx.Hp = 100f; hx.Update(0.02f, default); }
+        Assert(hx.Bolts.Any(b => b.Kind == 6), "Raider opens up with tracer bursts");
+        hx.Enemies.Clear();
+        hx.Bolts.Clear();
+        // Pick a spot 25 m out with a clear view of the commander
+        Vector3 sp = hx.Pos + new Vector3(25f, 0f, 0f);
+        for (float ang = 0f; ang < MathF.Tau; ang += 0.3f)
+        {
+            Vector3 c = hx.Pos + new Vector3(MathF.Cos(ang) * 25f, 0f, MathF.Sin(ang) * 25f);
+            c.Y = hx.Terrain.WalkHeightAt(c.X, c.Z);
+            if (hx.LineOfSightWorld(c + new Vector3(0f, 1.15f, 0f), hx.Eye)) { sp = c; break; }
+        }
+        var sniper = hx.SpawnEnemy(SurfaceEnemyKind.Sniper, sp.X, sp.Z);
+        sniper.FireCd = 0f;
+        sniper.AwareTimer = 10f;
+        float maxCharge = 0f;
+        for (int i = 0; i < 150 && !hx.Bolts.Any(b => b.Kind == 5); i++) { hx.Hp = 100f; hx.Update(0.02f, default); maxCharge = MathF.Max(maxCharge, sniper.Charge); }
+        Assert(maxCharge > 0.5f && hx.Bolts.Any(b => b.Kind == 5), $"Sniper charges ({maxCharge:F2}) then fires");
+        var stalker = hx.SpawnEnemy(SurfaceEnemyKind.Stalker, hx.Pos.X + 30f, hx.Pos.Z + 30f);
+        Assert(stalker.Cloak > 0.5f, "Stalkers start cloaked");
+        hx.DamageEnemy(stalker, 1f);
+        Assert(stalker.Charge > 0f && stalker.Aware, "Hitting a stalker breaks its cloak and alerts it");
+
+        // Kryll incursion: mothership, kryllings, artefact
+        var tx = new SurfaceExpedition(siteSys, cmd, seedOverride: 16);
+        tx.BeamInTimer = 0f;
+        tx.Enemies.Clear();
+        var thg = tx.SpawnThargoidIncursion();
+        Assert(thg.Kind == SurfaceEnemyKind.Thargoid && thg.Flies && thg.IsAlien && tx.ThargoidArrived, "Kryll drops in");
+        Assert(tx.Enemies.Count(e => e.Kind == SurfaceEnemyKind.Thargon) == 2, "It brings two kryllings");
+        Assert(thg.Pos.Y - tx.Terrain.HeightAt(thg.Pos.X, thg.Pos.Z) > 6f, "Kryll hovers high");
+        for (int i = 0; i < 25; i++) { tx.Hp = 100f; tx.Update(0.02f, default); }
+        Assert(tx.Enemies.Count(e => e.Kind == SurfaceEnemyKind.Thargon && e.Alive) == 3, "Kryll launches more kryllings");
+        int relicsBefore = tx.Relics.Count;
+        tx.DamageEnemy(thg, 1e6f);
+        Assert(!thg.Alive && tx.Enemies.All(e => e.Kind != SurfaceEnemyKind.Thargon || !e.Alive), "Killing the mothership silences its kryllings");
+        Assert(tx.Relics.Count == relicsBefore + 1 && tx.Relics[^1].Kind == 3, "Kryll drops an artefact");
+        var art = tx.Relics[^1];
+        tx.Pos = art.Pos;
+        Run(tx, 0.05f, default);
+        Assert(art.Taken, "Artefact can be picked up");
+        var late = new SurfaceExpedition(siteSys, cmd, seedOverride: 17);
+        if (late.ThargoidAt >= 0f)
+        {
+            late.BeamInTimer = 0f;
+            late.Elapsed = late.ThargoidAt + 0.1f;
+            Run(late, 0.1f, default);
+            Assert(late.ThargoidArrived && late.Enemies.Any(e => e.Kind == SurfaceEnemyKind.Thargoid), "Incursion arrives on schedule");
+        }
+
+        // War mechs: close in, fire laser bursts, punch at close range; they guard the factory too
+        var mx = new SurfaceExpedition(siteSys, cmd, seedOverride: 18);
+        mx.BeamInTimer = 0f;
+        mx.Enemies.Clear();
+        mx.Pos = mx.PadPos;
+        var mech = mx.SpawnEnemy(SurfaceEnemyKind.Mech, mx.Pos.X + 16f, mx.Pos.Z);
+        mech.AwareTimer = 5f; mech.FireCd = 0f;
+        Assert(!mech.IsHumanoid && !mech.Flies && mech.Label == "WAR MECH", "War mech is its own ground walker");
+        for (int i = 0; i < 60 && !mx.Bolts.Any(); i++) { mx.Hp = 100f; mx.Update(0.02f, default); }
+        Assert(mx.Bolts.Any(), "War mech fires on the commander");
+        mech.Pos = mx.Pos + new Vector3(2f, 0f, 0f); mech.AttackCd = 0f; mx.Bolts.Clear();
+        float hpBefore = mx.Hp = 100f;
+        for (int i = 0; i < 5; i++) mx.Update(0.02f, default);
+        Assert(mx.Hp < hpBefore - 8f, "War mech punches up close");
+        Assert(new SurfaceExpedition(siteSys, cmd, seedOverride: 11).Enemies.Any(e => e.Kind == SurfaceEnemyKind.Mech && e.Zone == SurfaceZone.Factory)
+            || new SurfaceExpedition(siteSys, cmd, seedOverride: 12).Enemies.Any(e => e.Kind == SurfaceEnemyKind.Mech), "War mechs are deployed");
+
+        // Rigged model files ship next to the exe (procedural models stand in if they're missing)
+        string md = Path.Combine(AppContext.BaseDirectory, "Assets", "Models");
+        string[] modelFiles = ["Enemies/Enemy_Trilobite.gltf", "Enemies/Enemy_QuadShell.gltf", "Enemies/Enemy_EyeDrone.gltf",
+            "Mechs/Mech_George.glb", "Mechs/Mech_Leela.glb", "Mechs/Mech_Mike.glb", "Mechs/Mech_Stan.glb",
+            "Guns/Gun_Rifle.gltf", "Guns/Gun_Shotgun.glb", "Guns/Gun_Sniper.gltf"];
+        foreach (var f in modelFiles) Assert(File.Exists(Path.Combine(md, f)), $"Model file {f} present");
+
+        // Save round-trip keeps the unit and cooldowns
+        string tmp = Path.Combine(Path.GetTempPath(), "alite_surface_verify.json");
+        cmd.SaveToFile(tmp);
+        var back = CommanderState.LoadFromFile(tmp);
+        try { File.Delete(tmp); } catch { /* temp */ }
+        Assert(back.HasHumanTeleport && back.SurfaceExpeditions == cmd.SurfaceExpeditions && back.SurfaceRelicsReadyAtJump.Count == 1, "Save keeps the teleport unit and site cooldowns");
+
+        Console.WriteLine($"[PASS] Ground expeditions: {sites} surface sites, teleport lock, terrain, four weapons, factory & cave, 13 enemy types (rigged models), war mechs, Kryll incursion, relics, recall, death & abort verified.");
+    }
+
+    private static void RunGroundMissionVerification(IReadOnlyDictionary<ShipType, ShipBlueprint> blueprints, StarSystem[] galaxy)
+    {
+        var lave = galaxy[7];
+        using var audio = new AudioSynth();
+        static void Tick(SurfaceExpedition ex, SurfaceInput input) => ex.Update(0.02f, input);
+        static void Run(SurfaceExpedition ex, float seconds, SurfaceInput input)
+        {
+            for (float t = 0f; t < seconds && !ex.Finished; t += 0.02f) ex.Update(0.02f, input);
+        }
+        static void BeamUp(SurfaceExpedition ex)
+        {
+            if (ex.Zone != SurfaceZone.Surface) ex.EnterZone(SurfaceZone.Surface);
+            ex.Pos = ex.PadPos;
+            ex.Hp = 100f;
+            Tick(ex, new SurfaceInput { Recall = true });
+            Run(ex, 3f, default);
+        }
+        // Does the on-foot job the way a player would: walk onto the item, [E] at captives and charge points, shoot targets
+        static void DoObjective(SurfaceExpedition ex, SurfaceObjective o)
+        {
+            switch (o.Task)
+            {
+                case SurfaceTask.Retrieve or SurfaceTask.Rescue or SurfaceTask.Sabotage:
+                    foreach (var p in ex.ObjectivePoints.Where(p => p.Owner == o))
+                    {
+                        if (ex.Zone != p.Zone) ex.EnterZone(p.Zone);
+                        ex.Pos = p.Pos;
+                        ex.Hp = 100f;
+                        Tick(ex, new SurfaceInput { Use = true });
+                        Assert(p.Done, $"{o.Task} point at {p.Pos} in {p.Zone} could not be used");
+                    }
+                    break;
+                case SurfaceTask.Eliminate:
+                    Assert(o.Target is { Alive: true, MissionTarget: true, Kind: SurfaceEnemyKind.Heavy } && o.Target.MaxHp > 600f && o.Target.Label == o.Label,
+                        "Named target is a tough, labelled heavy trooper");
+                    ex.DamageEnemy(o.Target, 1e6f);
+                    break;
+                case SurfaceTask.BugHunt:
+                    Assert(ex.ThargoidAt is >= 25f and <= 45f, $"Bug hunt schedules the Kryll early ({ex.ThargoidAt:F0}s)");
+                    if (ex.Zone != SurfaceZone.Surface) ex.EnterZone(SurfaceZone.Surface);
+                    ex.Elapsed = ex.ThargoidAt + 0.1f;
+                    ex.Hp = 100f;
+                    Tick(ex, default);
+                    var t = ex.Enemies.First(e => e.Kind == SurfaceEnemyKind.Thargoid && e.Alive);
+                    ex.DamageEnemy(t, 1e6f);
+                    break;
+                case SurfaceTask.Purge:
+                    foreach (var e in ex.Enemies.Where(e => e.Alive && e.Kind != SurfaceEnemyKind.Thargon).Take(o.Need).ToList()) ex.DamageEnemy(e, 1e6f);
+                    ex.Hp = 100f;
+                    Tick(ex, default);
+                    break;
+            }
+            Assert(o.Complete, $"{o.Task} objective did not complete ({o.Have}/{o.Need})");
+        }
+        static void CheckPoints(SurfaceExpedition ex)
+        {
+            foreach (var p in ex.ObjectivePoints)
+            {
+                if (p.Zone == SurfaceZone.Surface)
+                    Assert(MathF.Abs(p.Pos.Y - ex.Terrain.HeightAt(p.Pos.X, p.Pos.Z)) < 0.8f && MathF.Abs(p.Pos.X) < SurfaceTerrain.Half - 20f && MathF.Abs(p.Pos.Z) < SurfaceTerrain.Half - 20f,
+                        $"{p.Owner.Task} point sits on the ground inside the basin");
+                else
+                {
+                    var inter = p.Zone == SurfaceZone.Factory ? ex.Factory : ex.Cave;
+                    Assert(!inter.SolidAt(p.Pos.X, p.Pos.Z) && MathF.Abs(p.Pos.Y - inter.FloorAt(p.Pos.X, p.Pos.Z)) < 0.3f, $"{p.Owner.Task} point is on the {p.Zone} floor, not in a wall (solid={inter.SolidAt(p.Pos.X, p.Pos.Z)} y={p.Pos.Y:F2} floor={inter.FloorAt(p.Pos.X, p.Pos.Z):F2} at {p.Pos.X:F1},{p.Pos.Z:F1} cell={inter.Cell})");
+                }
+            }
+        }
+
+        // 1. Every ground contract: rocky target, free teleport unit, docking blocked until the job is done, site beacon, full run, payout
+        int sitesAdded = 0;
+        foreach (var cat in MissionEngine.GroundCategories)
+        {
+            for (int seed = 1; seed <= 4; seed++)
+            {
+                var c = CommanderAtTier(4);
+                c.HasHumanTeleport = false;
+                var o = MissionEngine.BuildContractOfCategory(c, lave, galaxy, cat, seed * 31)!;
+                Assert(o?.MissionTemplate != null, $"{cat} failed to generate");
+                var m = o!.MissionTemplate!;
+                var site = galaxy[m.TargetSystemIndex];
+                Assert(m.GroundTask != SurfaceTask.None && m.GroundIsPrimary && m.GroundSystemIndex == site.Index && MissionEngine.CanHostGroundOp(site),
+                    $"{cat} needs a ground task on a rocky world");
+                Assert(m.BriefingText.Contains("GROUND OP") && m.Objective == MissionObjectiveKind.TravelToSystem, $"{cat} briefing explains the ground op");
+                Assert(MissionEngine.AcceptOffer(c, o, out string msg) && c.HasHumanTeleport && msg.Contains("TELEPORT"), $"{cat}: accepting fits a teleport unit ({msg})");
+
+                var w = new SpaceWorld(blueprints, audio);
+                long cash0 = c.CashTenths;
+                MissionEngine.OnDocked(c, site, w);
+                Assert(c.ActiveMissions.Contains(m) && c.CashTenths == cash0, $"{cat}: docking must not pay before the ground job");
+                Assert(m.GetShortHudStatus(site.Index).Contains("TELEPORT DOWN") && m.GetShortHudStatus(lave.Index).Contains("GROUND OP"), $"{cat}: HUD points at the ground op");
+                try
+                {
+                    SpaceWorld.MissionSiteRule = s => MissionEngine.GroundTaskIn(c, s.Index) != null;
+                    w.LaunchFromStation(site);
+                    Assert(w.HasLandingSite, $"{cat}: the mission world gets a landing site");
+                    if (!SpaceWorld.SystemHasLandingSite(site)) sitesAdded++;
+                }
+                finally { SpaceWorld.MissionSiteRule = null; }
+
+                c.CurrentSystemIndex = site.Index;
+                var ex = new SurfaceExpedition(site, c, seedOverride: 20 + seed);
+                ex.BeamInTimer = 0f;
+                Assert(ex.Objectives.Count == 1 && ex.Objectives[0].MissionId == m.MissionId && ex.Objectives[0].Task == m.GroundTask
+                    && ex.Message.StartsWith("GROUND OP"), $"{cat}: expedition builds the objective");
+                CheckPoints(ex);
+                DoObjective(ex, ex.Objectives[0]);
+                BeamUp(ex);
+                Assert(ex.Finished && ex.End == SurfaceEnd.Recalled, $"{cat}: beam-up from the pad");
+                string sum = ex.ApplyResult(c, site.Index);
+                Assert(m.GroundDone && m.IsReadyToTurnIn && sum.Contains("GROUND OP DONE") && MissionEngine.GroundTaskIn(c, site.Index) == null, $"{cat}: result marks the mission ({sum})");
+                long cash1 = c.CashTenths;
+                MissionEngine.OnDocked(c, site, w);
+                Assert(!c.ActiveMissions.Contains(m) && c.CashTenths >= cash1 + m.RewardCreditsTenths, $"{cat}: pays out after the ground job");
+            }
+        }
+
+        // 2. A retrieved item is lost if you die; freed captives are not
+        {
+            var c = CommanderAtTier(3);
+            var m = MissionEngine.BuildContractOfCategory(c, lave, galaxy, MissionCategory.GroundRetrieval, 5)!.MissionTemplate!;
+            c.ActiveMissions.Add(m);
+            c.CurrentSystemIndex = m.GroundSystemIndex;
+            var ex = new SurfaceExpedition(galaxy[m.GroundSystemIndex], c, seedOverride: 40);
+            ex.BeamInTimer = 0f;
+            DoObjective(ex, ex.Objectives[0]);
+            Assert(ex.Objectives[0].Complete && ex.Objectives[0].NeedsExtraction, "Item picked up");
+            ex.Hp = -100f;
+            Run(ex, 4f, default);
+            string sum = ex.ApplyResult(c, m.GroundSystemIndex);
+            Assert(ex.End == SurfaceEnd.Died && !m.GroundDone && !m.IsReadyToTurnIn && sum.Contains("LOST"), $"Dying loses the item ({sum})");
+
+            var r = MissionEngine.BuildContractOfCategory(c, lave, galaxy, MissionCategory.HostageRescue, 6)!.MissionTemplate!;
+            c.ActiveMissions.Add(r);
+            var rx = new SurfaceExpedition(galaxy[r.GroundSystemIndex], c, seedOverride: 41);
+            rx.BeamInTimer = 0f;
+            var ro = rx.Objectives.Single(o => o.MissionId == r.MissionId);
+            Assert(ro.Need >= 2 && rx.ObjectivePoints.Count(p => p.Owner == ro) == ro.Need, "One captive per hostage");
+            DoObjective(rx, ro);
+            rx.Hp = -100f;
+            Run(rx, 4f, default);
+            rx.ApplyResult(c, r.GroundSystemIndex);
+            Assert(r.GroundDone && r.IsReadyToTurnIn, "Freed captives count even if the commander is dragged out half-dead");
+        }
+
+        // 3. Existing contracts with a ground leg: both parts needed
+        var legCats = new[] { MissionCategory.BlackBoxSalvage, MissionCategory.SearchAndRescue, MissionCategory.PirateNest, MissionCategory.ProspectingSurvey, MissionCategory.Assassination };
+        int legs = 0;
+        foreach (var cat in legCats)
+        {
+            var c = CommanderAtTier(3);
+            c.LegalScore = 20;
+            var from = cat == MissionCategory.Assassination ? galaxy.First(s => s.Government == 0) : lave;
+            MissionInstance? m = null;
+            int plain = 0;
+            for (int seed = 0; seed < 40; seed++)
+            {
+                var t = MissionEngine.BuildContractOfCategory(c, from, galaxy, cat, seed)!.MissionTemplate!;
+                if (t.GroundTask == SurfaceTask.None) plain++;
+                else m ??= t;
+            }
+            Assert(m != null && plain > 0, $"{cat}: some contracts get a ground leg, some don't (plain {plain}/40)");
+            Assert(!m!.GroundIsPrimary && m.GroundSystemIndex == m.TargetSystemIndex && m.BriefingText.Contains("GROUND OP"), $"{cat}: ground leg at the target world");
+            legs++;
+            Assert(MissionEngine.AcceptOffer(c, new BarPatronOffer { MissionTemplate = m, OfferId = m.MissionId }, out _), $"{cat}: accept");
+            m.IsReadyToTurnIn = true;   // space part done
+            var w = new SpaceWorld(blueprints, audio);
+            MissionEngine.OnDocked(c, galaxy[m.TurnInSystemIndex], w);
+            Assert(c.ActiveMissions.Contains(m) && m.GetShortHudStatus(m.TurnInSystemIndex == m.GroundSystemIndex ? lave.Index : m.GroundSystemIndex).Contains(m.GroundSystemIndex == m.TurnInSystemIndex ? "GROUND OP" : "TELEPORT"),
+                $"{cat}: space part alone doesn't finish it");
+            c.CurrentSystemIndex = m.GroundSystemIndex;
+            var ex = new SurfaceExpedition(galaxy[m.GroundSystemIndex], c, seedOverride: 50);
+            ex.BeamInTimer = 0f;
+            CheckPoints(ex);
+            DoObjective(ex, ex.Objectives.Single());
+            BeamUp(ex);
+            ex.ApplyResult(c, m.GroundSystemIndex);
+            long cash = c.CashTenths;
+            MissionEngine.OnDocked(c, galaxy[m.TurnInSystemIndex], w);
+            Assert(!c.ActiveMissions.Contains(m) && c.CashTenths > cash, $"{cat}: both parts done -> paid");
+        }
+
+        // 4. Story chapters with a ground leg
+        int storyLegs = 0;
+        foreach (int act in new[] { 2, 4, 6 })
+        {
+            var c = CreateEquippedTestCommander($"ACT{act}_GROUND");
+            c.StoryAct = act;
+            var o = MissionEngine.GenerateBarOffers(c, galaxy[c.CurrentSystemIndex], galaxy).FirstOrDefault(x => x.IsStory && x.StoryAct == act);
+            Assert(o?.MissionTemplate != null, $"Act {act} offer");
+            var m = o!.MissionTemplate!;
+            bool rocky = MissionEngine.CanHostGroundOp(galaxy[m.TargetSystemIndex]);
+            Assert(rocky == (m.GroundTask != SurfaceTask.None), $"Act {act}: ground leg exactly when the target world is rocky");
+            if (rocky)
+            {
+                Assert(o.DetailText.Contains("GROUND OP"), $"Act {act} briefing names the ground op");
+                storyLegs++;
+            }
+        }
+        Assert(storyLegs >= 2, $"Story acts with a ground leg: {storyLegs}");
+
+        // 5. Saves keep the ground job
+        {
+            var c = CommanderAtTier(2);
+            var o = MissionEngine.BuildContractOfCategory(c, lave, galaxy, MissionCategory.GroundSabotage, 9)!;
+            MissionEngine.AcceptOffer(c, o, out _);
+            string tmp = Path.Combine(Path.GetTempPath(), "alite_ground_verify.json");
+            c.SaveToFile(tmp);
+            var back = CommanderState.LoadFromFile(tmp);
+            try { File.Delete(tmp); } catch { /* temp */ }
+            var bm = back.ActiveMissions.Single();
+            var om = o.MissionTemplate!;
+            Assert(bm.GroundTask == om.GroundTask && bm.GroundSystemIndex == om.GroundSystemIndex && bm.GroundZone == om.GroundZone
+                && bm.GroundCount == om.GroundCount && bm.GroundLabel == om.GroundLabel && bm.GroundIsPrimary && !bm.GroundDone, "Save keeps the ground job");
+            Assert(new MissionInstance().GroundSystemIndex == -1 && !MissionEngine.GroundPending(new MissionInstance()), "Old saves: no ground job");
+        }
+
+        Console.WriteLine($"[PASS] Ground missions: {MissionEngine.GroundCategories.Length} on-foot contracts, {legs} contracts and {storyLegs} story acts with ground legs, item loss on death, mission landing sites (+{sitesAdded}) verified.");
     }
 
     private static void RunMissionJumpVerification(StarSystem[] galaxy)
@@ -1800,7 +2425,7 @@ public static class Program
 
         // Every category at every tier: valid, readable, fully-substituted briefings
         var cats = Enum.GetValues<MissionCategory>().Where(c => MissionEngine.IsProceduralContract(new MissionInstance { Category = c })).ToArray();
-        Assert(cats.Length == 32, $"Expected 32 procedural contract types (15 classic + 17 mechanic), got {cats.Length}");
+        Assert(cats.Length == 38, $"Expected 38 procedural contract types (15 classic + 17 mechanic + 6 ground), got {cats.Length}");
         var anarchy = galaxy.First(s => s.Government == 0);
         foreach (var cat in cats)
         {
@@ -2508,6 +3133,7 @@ public static class Program
             Assert(MissionEngine.AcceptOffer(c, o, out _), "Could not accept assassination");
             var m = o.MissionTemplate!;
             m.IsReadyToTurnIn = true;
+            m.GroundDone = true;
             var w = new SpaceWorld(blueprints, audio);
             long cash0 = c.CashTenths;
             MissionEngine.OnDocked(c, galaxy[m.TargetSystemIndex], w);
@@ -2937,7 +3563,19 @@ public static class Program
         "35_contract_capture_alive_here.json",
         "36_contract_decoy_bounty_here.json",
         "37_contract_tail_courier_here.json",
-        "38_contract_double_cross_here.json"
+        "38_contract_double_cross_here.json",
+        "39_surface_teleport_here.json",
+        "40_surface_earthlike_here.json",
+        "41_surface_desert_here.json",
+        "42_surface_ice_here.json",
+        "43_surface_volcanic_here.json",
+        "44_surface_exotic_here.json",
+        "45_ground_raid_here.json",
+        "46_ground_hostage_rescue_here.json",
+        "47_ground_warlord_hit_here.json",
+        "48_ground_bug_hunt_here.json",
+        "49_ground_sabotage_here.json",
+        "50_ground_site_purge_here.json"
     ];
 
     private static CommanderState CreateEquippedTestCommander(string name, CommanderGender gender = CommanderGender.Male, int galaxyNumber = 0, int systemIndex = 7)
@@ -3144,8 +3782,385 @@ public static class Program
             SaveHere(c, o.MissionTemplate!, Path.Combine(outDir, file));
         }
 
+        {
+            // Ground expedition: teleport unit fitted, docked at the nearest surface-site world with an equipment shop for it
+            var lave = galaxy0[7];
+            var siteSys = galaxy0.Where(sy => SpaceWorld.SystemHasLandingSite(sy) && sy.TechLevel >= 6)
+                .OrderBy(sy => (sy.X - lave.X) * (sy.X - lave.X) + (sy.Y - lave.Y) * (sy.Y - lave.Y)).First();
+            var c = CreateEquippedTestCommander("GROUNDER", CommanderGender.Female, 0, siteSys.Index);
+            c.HasHumanTeleport = true;
+            c.SaveToFile(Path.Combine(outDir, "39_surface_teleport_here.json"));
+        }
+        foreach (var (biome, file) in new[] { (0, "40_surface_earthlike_here.json"), (2, "41_surface_desert_here.json"),
+            (3, "42_surface_ice_here.json"), (4, "43_surface_volcanic_here.json"), (5, "44_surface_exotic_here.json") })
+        {
+            // One ready-to-launch save per ground look: the nearest site world of that biome to Labe
+            var lave = galaxy0[7];
+            var siteSys = galaxy0.Where(sy => SpaceWorld.SystemHasLandingSite(sy) && SpaceWorld.PlanetBiome(sy) == biome)
+                .OrderBy(sy => (sy.X - lave.X) * (sy.X - lave.X) + (sy.Y - lave.Y) * (sy.Y - lave.Y)).First();
+            var c = CreateEquippedTestCommander($"GROUND_{biome}", CommanderGender.Female, 0, siteSys.Index);
+            c.HasHumanTeleport = true;
+            c.SaveToFile(Path.Combine(outDir, file));
+        }
+
+        foreach (var (cat, file) in new[]
+        {
+            (MissionCategory.GroundRetrieval, "45_ground_raid_here.json"),
+            (MissionCategory.HostageRescue, "46_ground_hostage_rescue_here.json"),
+            (MissionCategory.WarlordHit, "47_ground_warlord_hit_here.json"),
+            (MissionCategory.BugHunt, "48_ground_bug_hunt_here.json"),
+            (MissionCategory.GroundSabotage, "49_ground_sabotage_here.json"),
+            (MissionCategory.SitePurge, "50_ground_site_purge_here.json")
+        })
+        {
+            // Docked at the ground-op world: launch, follow the site arrow, press [Z] within 4.5 km
+            var c = CreateEquippedTestCommander($"{cat}_HERE".ToUpperInvariant(), CommanderGender.Female);
+            c.MissionsCompleted = 30;   // Veteran standing: bug hunts and bigger jobs are on the board
+            var o = MissionEngine.BuildContractOfCategory(c, galaxy0[c.CurrentSystemIndex], galaxy0, cat)!;
+            if (!MissionEngine.AcceptOffer(c, o, out string msg)) throw new InvalidOperationException($"{file}: {msg}");
+            SaveHere(c, o.MissionTemplate!, Path.Combine(outDir, file));
+        }
+
         Console.WriteLine($"GENERATED ALL {ExpectedMissionSaveFiles.Length} MISSION TEST SAVES IN {outDir}");
         return 0;
+    }
+
+    /// <summary>Dev tool: renders one first-person frame per ground biome to surface_&lt;biome&gt;.png (and a combat close-up).</summary>
+    private static int RenderSurfaceShots()
+    {
+        Raylib.SetConfigFlags(ConfigFlags.Msaa4xHint);
+        Raylib.InitWindow(1280, 720, "surface shots");
+        Raylib.SetTargetFPS(60);
+        using var font = BitmapFont.CreateBuiltIn();
+        font.InitializeTexture();
+        using var renderer = new SurfaceRenderer();
+        var galaxy = GalaxyGenerator.GenerateGalaxy(0);
+        var cmd = CommanderState.CreateDefault();
+        string[] names = ["earthlike", "gasgiant", "desert", "ice", "volcanic", "exotic"];
+        foreach (int biome in new[] { 0, 2, 3, 4, 5 })
+        {
+            var sys = galaxy.First(sy => SpaceWorld.SystemHasLandingSite(sy) && SpaceWorld.PlanetBiome(sy) == biome);
+            var ex = new SurfaceExpedition(sys, cmd, seedOverride: 11);
+            ex.BeamInTimer = 0f;
+            var relic = ex.Relics[0];
+            Vector3 start = relic.Pos * 0.78f;
+            for (float k = 0.78f; k < 0.97f && ex.InLiquid(start with { Y = 0f }); k += 0.02f) start = relic.Pos * k;
+            ex.Pos = start with { Y = ex.Terrain.WalkHeightAt(start.X, start.Z) };
+            ex.Yaw = MathF.Atan2(relic.Pos.X - ex.Pos.X, relic.Pos.Z - ex.Pos.Z);
+            ex.Pitch = -0.05f;
+            ex.Enemies.Clear();
+            Vector3 a1 = ex.Pos + ex.FlatForward * 14f + ex.Right * 3f;
+            ex.SpawnEnemy(SurfaceEnemyKind.Crawler, a1.X, a1.Z);
+            Vector3 a2 = ex.Pos + ex.FlatForward * 20f - ex.Right * 5f;
+            ex.SpawnEnemy(SurfaceEnemyKind.Drone, a2.X, a2.Z);
+            for (int frame = 0; frame < 40; frame++)
+            {
+                ex.Update(1f / 60f, new SurfaceInput { Fire = frame > 30 });
+                ex.Enemies.ForEach(e => e.Hp = e.MaxHp);
+                Raylib.BeginDrawing();
+                Raylib.ClearBackground(Color.Black);
+                renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                Raylib.EndDrawing();
+            }
+            Raylib.TakeScreenshot($"surface_{names[biome]}.png");
+            // A wide look across the basin
+            ex.Yaw += 2.2f;
+            ex.Pitch = 0.08f;
+            for (int frame = 0; frame < 3; frame++)
+            {
+                Raylib.BeginDrawing();
+                renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                Raylib.EndDrawing();
+            }
+            Raylib.TakeScreenshot($"surface_{names[biome]}_wide.png");
+            // Frame cost without the frame cap
+            Raylib.SetTargetFPS(0);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int frame = 0; frame < 60; frame++)
+            {
+                ex.Update(1f / 60f, default);
+                Raylib.BeginDrawing();
+                renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                Raylib.EndDrawing();
+            }
+            Console.WriteLine($"{names[biome]}: {sw.Elapsed.TotalMilliseconds / 60:F2} ms/frame");
+            Raylib.SetTargetFPS(60);
+            renderer.Release();
+        }
+        RenderZoneShots(renderer, font, galaxy, cmd);
+        Raylib.CloseWindow();
+        return 0;
+    }
+
+    /// <summary>Factory, cave, Kryll, trooper line-up and weapon view-model screenshots.</summary>
+    private static void RenderZoneShots(SurfaceRenderer renderer, BitmapFont font, StarSystem[] galaxy, CommanderState cmd)
+    {
+        void Shot(SurfaceExpedition ex, string name, int frames, bool simulate)
+        {
+            for (int frame = 0; frame < frames; frame++)
+            {
+                if (simulate) ex.Update(1f / 60f, SurfaceInput.None);
+                ex.Hp = 100f;
+                foreach (var e in ex.Enemies) { e.Hp = e.MaxHp; if (e.Kind == SurfaceEnemyKind.Stalker) { e.Charge = 5f; e.Cloak = 0f; } }
+                Raylib.BeginDrawing();
+                Raylib.ClearBackground(Color.Black);
+                renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                Raylib.EndDrawing();
+            }
+            Raylib.TakeScreenshot($"surface_{name}.png");
+        }
+        void Face(SurfaceExpedition ex, Vector3 target, float pitch = -0.03f)
+        {
+            ex.Yaw = MathF.Atan2(target.X - ex.Pos.X, target.Z - ex.Pos.Z);
+            ex.Pitch = pitch;
+        }
+        SurfaceEnemy Put(SurfaceExpedition ex, SurfaceEnemyKind kind, Vector3 at)
+        {
+            var e = ex.SpawnEnemy(kind, at.X, at.Z, ex.Zone);
+            e.Yaw = MathF.Atan2(ex.Pos.X - e.Pos.X, ex.Pos.Z - e.Pos.Z);
+            return e;
+        }
+        foreach (int biome in new[] { 0, 4 })
+        {
+            var sys = galaxy.First(sy => SpaceWorld.SystemHasLandingSite(sy) && SpaceWorld.PlanetBiome(sy) == biome);
+            var ex = new SurfaceExpedition(sys, cmd, seedOverride: 11);
+            ex.BeamInTimer = 0f;
+            string tag = biome == 0 ? "" : "_volcanic";
+
+            // Factory exterior
+            ex.Enemies.Clear();
+            Vector3 view = ex.FactoryDoor + ex.FactoryFacing * 26f + new Vector3(ex.FactoryFacing.Z, 0f, -ex.FactoryFacing.X) * 9f;
+            ex.Pos = view with { Y = ex.Terrain.WalkHeightAt(view.X, view.Z) };
+            Face(ex, ex.FactoryPos + new Vector3(0f, 5f, 0f), 0.05f);
+            Vector3 side = new(ex.FactoryFacing.Z, 0f, -ex.FactoryFacing.X);
+            Put(ex, SurfaceEnemyKind.Turret, ex.FactoryDoor + side * 8f);
+            Put(ex, SurfaceEnemyKind.Raider, ex.FactoryDoor + ex.FactoryFacing * 8f - side * 3f);
+            Shot(ex, "factory_outside" + tag, 4, false);
+
+            // Cave mouth
+            ex.Enemies.Clear();
+            Vector3 cv = ex.CaveMouth + ex.CaveFacing * 15f;
+            ex.Pos = cv with { Y = ex.Terrain.WalkHeightAt(cv.X, cv.Z) };
+            Face(ex, ex.CaveMouth + new Vector3(0f, 3f, 0f), 0.02f);
+            Shot(ex, "cave_outside" + tag, 4, false);
+
+            // Kryll incursion
+            ex.Enemies.Clear();
+            ex.Pos = ex.PadPos + new Vector3(6f, 0f, 6f);
+            ex.Pos = ex.Pos with { Y = ex.Terrain.WalkHeightAt(ex.Pos.X, ex.Pos.Z) };
+            var th = ex.SpawnThargoidIncursion();
+            Vector3 tp = ex.Pos + new Vector3(0f, 0f, 26f);
+            th.Pos = tp with { Y = ex.Terrain.HeightAt(tp.X, tp.Z) + 9f };
+            int k = 0;
+            foreach (var e in ex.Enemies.Where(e => e.Kind == SurfaceEnemyKind.Thargon))
+                e.Pos = th.Pos + new Vector3(k++ == 0 ? 5f : -4f, -4f, -8f);
+            Face(ex, th.Pos, 0.25f);
+            Shot(ex, "kryll" + tag, 4, false);
+
+            // Trooper line-up on the surface
+            ex.Enemies.Clear();
+            Face(ex, ex.Pos + new Vector3(0f, 0f, 10f), -0.08f);
+            Put(ex, SurfaceEnemyKind.Raider, ex.Pos + new Vector3(-2.6f, 0f, 7f));
+            Put(ex, SurfaceEnemyKind.Sniper, ex.Pos + new Vector3(0f, 0f, 8f));
+            Put(ex, SurfaceEnemyKind.Heavy, ex.Pos + new Vector3(2.8f, 0f, 7.5f));
+            Put(ex, SurfaceEnemyKind.Spitter, ex.Pos + new Vector3(-6.5f, 0f, 11f));
+            Put(ex, SurfaceEnemyKind.Stalker, ex.Pos + new Vector3(6.5f, 0f, 10f));
+            Put(ex, SurfaceEnemyKind.Swarmer, ex.Pos + new Vector3(-1f, 0f, 4.5f));
+            ex.SwitchWeapon(SurfaceWeapon.Scatter);
+            ex.SwitchTimer = 0f;
+            Shot(ex, "lineup" + tag, 4, false);
+
+            // Troopers up close: aiming, firing, a kneeling sniper, one falling, one walking
+            ex.Enemies.Clear();
+            ex.Pitch = -0.06f;
+            var ra = Put(ex, SurfaceEnemyKind.Raider, ex.Pos + new Vector3(-1.9f, 0f, 5.5f));
+            ra.AwareTimer = 5f; ra.HasLos = true; ra.ShotFlash = 0.08f;
+            var sn = Put(ex, SurfaceEnemyKind.Sniper, ex.Pos + new Vector3(0.6f, 0f, 7.5f));
+            sn.AwareTimer = 5f; sn.Charge = 0.6f;
+            var hy = Put(ex, SurfaceEnemyKind.Heavy, ex.Pos + new Vector3(2.9f, 0f, 5.8f));
+            hy.AwareTimer = 5f; hy.ShotFlash = 0.05f;
+            var wk = Put(ex, SurfaceEnemyKind.Raider, ex.Pos + new Vector3(-4.8f, 0f, 9f));
+            wk.Home += new Vector3(1f, 0f, 0f);
+            wk.Vel = new Vector3(3.5f, 0f, 0f); wk.Anim = 0.35f; wk.AwareTimer = 5f;
+            var dd = Put(ex, SurfaceEnemyKind.Raider, ex.Pos + new Vector3(5.5f, 0f, 10f));
+            dd.Alive = false; dd.DeadTime = 0.5f;
+            Raylib.BeginDrawing();
+            renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+            Raylib.EndDrawing();
+            for (int f2 = 0; f2 < 3; f2++)
+            {
+                Raylib.BeginDrawing();
+                renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                Raylib.EndDrawing();
+            }
+            Raylib.TakeScreenshot($"surface_troopers{tag}.png");
+            // Same group from the side
+            Vector3 eyeSave = ex.Pos;
+            ex.Pos = eyeSave + new Vector3(-7f, 0f, 7f);
+            ex.Pos = ex.Pos with { Y = ex.Terrain.WalkHeightAt(ex.Pos.X, ex.Pos.Z) };
+            Face(ex, eyeSave + new Vector3(0.5f, 0.6f, 7f), -0.02f);
+            for (int f2 = 0; f2 < 3; f2++)
+            {
+                Raylib.BeginDrawing();
+                renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                Raylib.EndDrawing();
+            }
+            Raylib.TakeScreenshot($"surface_troopers_side{tag}.png");
+            ex.Pos = eyeSave;
+
+            // Rigged model enemies: brute mech walking, crawlers (one running, one powered down) and an eye drone
+            ex.Enemies.Clear();
+            Face(ex, ex.Pos + new Vector3(0f, 1.5f, 10f), 0.02f);
+            var br = Put(ex, SurfaceEnemyKind.Brute, ex.Pos + new Vector3(3.5f, 0f, 17f));
+            br.Vel = new Vector3(0f, 0f, -2.2f); br.AwareTimer = 5f;
+            var cr = Put(ex, SurfaceEnemyKind.Crawler, ex.Pos + new Vector3(-2.2f, 0f, 6.5f));
+            cr.Vel = new Vector3(5f, 0f, -3f); cr.AwareTimer = 5f;
+            var cr2 = Put(ex, SurfaceEnemyKind.Crawler, ex.Pos + new Vector3(1.2f, 0f, 5f));
+            cr2.Alive = false; cr2.DeadTime = 0.9f;
+            for (int mi = 0; mi < 4; mi++)
+            {
+                var mc = Put(ex, SurfaceEnemyKind.Mech, ex.Pos + new Vector3(-7.5f + mi * 2.6f, 0f, 12f + (mi % 2) * 1.5f));
+                mc.AwareTimer = 5f;
+                if (mi == 1) mc.Vel = new Vector3(0f, 0f, -2f);
+            }
+            var dr = Put(ex, SurfaceEnemyKind.Drone, ex.Pos + new Vector3(-4.5f, 0f, 10f));
+            dr.Pos = dr.Pos with { Y = ex.Terrain.HeightAt(dr.Pos.X, dr.Pos.Z) + 3.2f };
+            dr.Yaw = MathF.Atan2(ex.Pos.X - dr.Pos.X, ex.Pos.Z - dr.Pos.Z);
+            for (int f2 = 0; f2 < 40; f2++)
+            {
+                Raylib.BeginDrawing();
+                renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                Raylib.EndDrawing();
+            }
+            Raylib.TakeScreenshot($"surface_models{tag}.png");
+
+            // The four war mechs up close: idle, walking, shooting, punching
+            ex.Enemies.Clear();
+            Face(ex, ex.Pos + new Vector3(0f, 1.2f, 10f), 0.0f);
+            for (int mi = 0; mi < 4; mi++)
+            {
+                var mc = Put(ex, SurfaceEnemyKind.Mech, ex.Pos + new Vector3(-5.4f + mi * 3.6f, 0f, 8.5f + (mi % 2) * 1.2f));
+                mc.Variant = mi;
+                mc.AwareTimer = 5f;
+                if (mi == 1) mc.Vel = new Vector3(0f, 0f, -2f);
+            }
+            for (int f2 = 0; f2 < 20; f2++)
+            {
+                if (f2 == 2) { ex.Enemies[2].FireCd = 2f; ex.Enemies[3].AttackCd = 1.5f; }
+                Raylib.BeginDrawing();
+                renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                Raylib.EndDrawing();
+            }
+            Raylib.TakeScreenshot($"surface_mechs{tag}.png");
+
+            // Each weapon in hand
+            ex.Enemies.Clear();
+            ex.Pitch = -0.1f;
+            foreach (var wpn in Enum.GetValues<SurfaceWeapon>())
+            {
+                ex.SwitchWeapon(wpn);
+                ex.SwitchTimer = 0f;
+                for (int f2 = 0; f2 < 3; f2++)
+                {
+                    Raylib.BeginDrawing();
+                    renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                    Raylib.EndDrawing();
+                }
+                Raylib.TakeScreenshot($"surface_gun_{wpn.ToString().ToLowerInvariant()}{tag}.png");
+            }
+
+            // Ground-mission props: a captive, the secure case, charges (one armed) and a named target
+            ex.Enemies.Clear();
+            var oR = ex.AddObjective("SHOT_R", "SHOT", SurfaceTask.Rescue, SurfaceZone.Surface, "HOSTAGES", 1);
+            var oC = ex.AddObjective("SHOT_C", "SHOT", SurfaceTask.Retrieve, SurfaceZone.Surface, "NAVY DATA CORE", 1);
+            var oS = ex.AddObjective("SHOT_S", "SHOT", SurfaceTask.Sabotage, SurfaceZone.Surface, "DEMOLITION CHARGES", 2);
+            var oE = ex.AddObjective("SHOT_E", "SHOT", SurfaceTask.Eliminate, SurfaceZone.Surface, "IRON MAGDA", 1);
+            ex.Enemies.RemoveAll(e => !e.MissionTarget);
+            Vector3 Gnd(Vector3 at) => at with { Y = ex.Terrain.WalkHeightAt(at.X, at.Z) };
+            var cap = ex.ObjectivePoints.First(p => p.Owner == oR);
+            cap.Pos = Gnd(ex.Pos + new Vector3(-2.4f, 0f, 4.4f)); cap.Yaw = MathF.PI * 0.6f;
+            ex.ObjectivePoints.First(p => p.Owner == oC).Pos = Gnd(ex.Pos + new Vector3(1.9f, 0f, 5.2f));
+            var chg = ex.ObjectivePoints.Where(p => p.Owner == oS).ToList();
+            chg[0].Pos = Gnd(ex.Pos + new Vector3(3.4f, 0f, 3.6f)); chg[0].Done = true; chg[0].DoneAt = ex.Elapsed - 0.1f; oS.Have = 1;
+            chg[1].Pos = Gnd(ex.Pos + new Vector3(-3.6f, 0f, 6.5f));
+            oE.Target!.Pos = Gnd(ex.Pos + new Vector3(0.6f, 0f, 9.5f)); oE.Target.Home = oE.Target.Pos;
+            oE.Target.Yaw = MathF.PI; oE.Target.AwareTimer = 5f; oE.Target.HasLos = true;
+            Face(ex, ex.Pos + new Vector3(0f, 0f, 10f), -0.1f);
+            for (int f2 = 0; f2 < 4; f2++)
+            {
+                Raylib.BeginDrawing();
+                renderer.Render(ex, new Rectangle(0, 0, 1280, 720), font);
+                Raylib.EndDrawing();
+            }
+            Raylib.TakeScreenshot($"surface_mission{tag}.png");
+            ex.Objectives.Clear();
+            ex.ObjectivePoints.Clear();
+            ex.Enemies.Clear();
+
+            // Factory interior: troopers in a hall, then the Brute
+            ex.EnterZone(SurfaceZone.Factory);
+            ex.ZoneFade = 0f;
+            ex.Enemies.RemoveAll(e => e.Zone == SurfaceZone.Factory);
+            var fi = ex.Factory;
+            Vector3 fdir = new(MathF.Sin(ex.Yaw), 0f, MathF.Cos(ex.Yaw));
+            Put(ex, SurfaceEnemyKind.Raider, ex.Pos + fdir * 7f + new Vector3(0f, 0f, 1.5f));
+            Put(ex, SurfaceEnemyKind.Heavy, ex.Pos + fdir * 10f - new Vector3(0f, 0f, 2f));
+            ex.SwitchWeapon(SurfaceWeapon.Rail);
+            ex.SwitchTimer = 0f;
+            ex.Pitch = -0.04f;
+            Shot(ex, "factory_inside" + tag, 6, false);
+            Vector3 boss = fi.BossSpot;
+            Put(ex, SurfaceEnemyKind.Brute, boss);
+            Vector3 bv = boss;
+            for (int t = 0; t < 40; t++)
+            {
+                // Step back from the boss toward the entrance along open floor
+                Vector3 to = Vector3.Normalize(fi.EntrancePos - bv) * 0.5f;
+                Vector3 nx = bv + to;
+                if (fi.SolidAt(nx.X, nx.Z)) break;
+                bv = nx;
+                if (Vector3.Distance(bv, boss) > 11f) break;
+            }
+            ex.Pos = bv with { Y = fi.FloorAt(bv.X, bv.Z) };
+            Face(ex, boss + new Vector3(0f, 2.5f, 0f), 0.12f);
+            ex.SwitchWeapon(SurfaceWeapon.Plasma);
+            ex.SwitchTimer = 0f;
+            Shot(ex, "factory_core" + tag, 6, false);
+
+            // Cave interior
+            ex.EnterZone(SurfaceZone.Surface);
+            ex.EnterZone(SurfaceZone.Cave);
+            ex.ZoneFade = 0f;
+            ex.Enemies.RemoveAll(e => e.Zone == SurfaceZone.Cave);
+            ex.Pitch = -0.05f;
+            var ci = ex.Cave;
+            Vector3 cdir = new(MathF.Sin(ex.Yaw), 0f, MathF.Cos(ex.Yaw));
+            for (float d = 4f; d < 12f; d += 1f)
+            {
+                Vector3 q = ex.Pos + cdir * d;
+                if (ci.SolidAt(q.X, q.Z)) break;
+                if (d == 6f) Put(ex, SurfaceEnemyKind.Spitter, q);
+                if (d == 9f) Put(ex, SurfaceEnemyKind.Stalker, q + new Vector3(0f, 0f, 0.6f));
+                if (d == 5f) for (int s2 = 0; s2 < 3; s2++) Put(ex, SurfaceEnemyKind.Swarmer, q + new Vector3(s2 * 0.6f - 0.6f, 0f, 0.8f));
+            }
+            ex.SwitchWeapon(SurfaceWeapon.Laser);
+            ex.SwitchTimer = 0f;
+            Shot(ex, "cave_inside" + tag, 6, false);
+            // Look toward the crystal heart from wherever its nearest open spot is
+            Vector3 heart = ex.Relics.First(r => r.Zone == SurfaceZone.Cave).Pos;
+            Vector3 hv = heart;
+            for (int t = 0; t < 30; t++)
+            {
+                Vector3 nx = hv + Vector3.Normalize(ci.EntrancePos - hv) * 0.4f;
+                if (ci.SolidAt(nx.X, nx.Z)) break;
+                hv = nx;
+                if (Vector3.Distance(hv, heart) > 7f) break;
+            }
+            ex.Pos = hv with { Y = ci.FloorAt(hv.X, hv.Z) };
+            Face(ex, heart + new Vector3(0f, 1.2f, 0f), -0.05f);
+            Shot(ex, "cave_heart" + tag, 4, false);
+            renderer.Release();
+        }
     }
 
     /// <summary>Dev tool: renders the original ship designs (front 3/4 and rear 3/4 views) to a PNG contact sheet.</summary>
@@ -3244,6 +4259,75 @@ public static class Program
         return 0;
     }
 
+    /// <summary>Keyboard + mouse for the first-person ground mode (arrow keys turn for players without a mouse).</summary>
+    private static SurfaceInput ReadSurfaceInput(float dt, bool ignoreMouse)
+    {
+        var input = new SurfaceInput();
+        float fwd = 0f, strafe = 0f;
+        if (Raylib.IsKeyDown(KeyboardKey.W)) fwd += 1f;
+        if (Raylib.IsKeyDown(KeyboardKey.S)) fwd -= 1f;
+        if (Raylib.IsKeyDown(KeyboardKey.D)) strafe += 1f;
+        if (Raylib.IsKeyDown(KeyboardKey.A)) strafe -= 1f;
+        if (Raylib.IsKeyDown(KeyboardKey.Up)) fwd += 1f;
+        if (Raylib.IsKeyDown(KeyboardKey.Down)) fwd -= 1f;
+        input.Move = new Vector2(strafe, fwd);
+        Vector2 look = ignoreMouse ? Vector2.Zero : Raylib.GetMouseDelta() * new Vector2(0.0024f, -0.0024f);
+        if (Raylib.IsKeyDown(KeyboardKey.Right)) look.X += 2.4f * dt;
+        if (Raylib.IsKeyDown(KeyboardKey.Left)) look.X -= 2.4f * dt;
+        if (Raylib.IsKeyDown(KeyboardKey.PageUp)) look.Y += 1.6f * dt;
+        if (Raylib.IsKeyDown(KeyboardKey.PageDown)) look.Y -= 1.6f * dt;
+        input.Look = look;
+        input.Sprint = Raylib.IsKeyDown(KeyboardKey.LeftShift) || Raylib.IsKeyDown(KeyboardKey.RightShift);
+        input.Jump = Raylib.IsKeyPressed(KeyboardKey.Space);
+        input.Fire = Raylib.IsMouseButtonDown(MouseButton.Left) || Raylib.IsKeyDown(KeyboardKey.LeftControl) || Raylib.IsKeyDown(KeyboardKey.RightControl);
+        input.Recall = Raylib.IsKeyPressed(KeyboardKey.Z);
+        input.Use = Raylib.IsKeyPressed(KeyboardKey.E);
+        if (Raylib.IsKeyPressed(KeyboardKey.One)) input.SelectWeapon = 1;
+        if (Raylib.IsKeyPressed(KeyboardKey.Two)) input.SelectWeapon = 2;
+        if (Raylib.IsKeyPressed(KeyboardKey.Three)) input.SelectWeapon = 3;
+        if (Raylib.IsKeyPressed(KeyboardKey.Four)) input.SelectWeapon = 4;
+        float wheel = Raylib.GetMouseWheelMove();
+        if (Raylib.IsKeyPressed(KeyboardKey.Q) || wheel < -0.1f) input.CycleWeapon = 1;
+        else if (wheel > 0.1f) input.CycleWeapon = -1;
+        return input;
+    }
+
+    private static void PlaySurfaceEvents(SurfaceExpedition ex, AudioSynth audio)
+    {
+        foreach (var ev in ex.Events)
+        {
+            switch (ev.Sfx)
+            {
+                case SurfaceSfx.Fire: audio.PlayLaser(15); break;
+                case SurfaceSfx.EnemyFire: audio.PlayEnemyLaser(ev.Pan, ev.Value); break;
+                case SurfaceSfx.PlayerHit: audio.PlayShieldHit(); break;
+                case SurfaceSfx.EnemyHit: audio.PlayHit(); break;
+                case SurfaceSfx.EnemyDown: audio.PlayExplosion(ev.Pan, ev.Value); break;
+                case SurfaceSfx.Pickup: audio.PlayScoop(); break;
+                case SurfaceSfx.Tick: audio.PlayCountdownTick((int)ev.Value); break;
+                case SurfaceSfx.Alert: audio.PlayAlert(); break;
+                case SurfaceSfx.Teleport: audio.PlayMicroJump(); break;
+                case SurfaceSfx.Objective: audio.PlayDockChime(); break;
+                case SurfaceSfx.Plant: audio.PlayBeep(880f); break;
+                case SurfaceSfx.Overheat: audio.PlayBeep(220f); break;
+                case SurfaceSfx.Denied: audio.PlayBeep(300f); break;
+                case SurfaceSfx.Shotgun: audio.PlayShotgun(); break;
+                case SurfaceSfx.Plasma: audio.PlayPlasma(); break;
+                case SurfaceSfx.Rail: audio.PlayRail(); break;
+                case SurfaceSfx.Blast: audio.PlayBlast(ev.Pan); break;
+                case SurfaceSfx.Spit: audio.PlaySpit(ev.Pan, ev.Value); break;
+                case SurfaceSfx.Rocket: audio.PlayRocket(ev.Pan, ev.Value); break;
+                case SurfaceSfx.Switch: audio.PlaySwitch(); break;
+                case SurfaceSfx.Ammo: audio.PlayScoop(); break;
+                case SurfaceSfx.Door: audio.PlayDoor(); break;
+                case SurfaceSfx.Gunshot: audio.PlayGunshot(ev.Pan, ev.Value); break;
+                case SurfaceSfx.SniperCharge: audio.PlaySniperCharge(ev.Pan); break;
+                case SurfaceSfx.ThargoidFire: audio.PlayThargoidFire(ev.Pan, ev.Value); break;
+                case SurfaceSfx.ThargoidArrive: audio.PlayThargoidArrive(ev.Pan); break;
+            }
+        }
+    }
+
     private static int RunGame(string shipsPath, string savesDir, bool smokeTest)
     {
         var blueprints = ShipBlueprintLoader.LoadBuiltIn();
@@ -3279,11 +4363,12 @@ public static class Program
             throw new InvalidOperationException($"SMOKE TEST FAILED: expected 17 special-dock images, loaded {gallery.InteriorCount}.");
         if (smokeTest && gallery.BartenderCount != 146)
             throw new InvalidOperationException($"SMOKE TEST FAILED: expected 146 bartender portraits, loaded {gallery.BartenderCount}.");
-        if (smokeTest && (gallery.RaceCount != 70 || gallery.BackgroundCount != 23 || gallery.GoodCount != 17 || gallery.EquipCount != 15 || gallery.CommanderCount != 24 || gallery.BarCount != 37 || gallery.MissionCount != 98))
-            throw new InvalidOperationException($"SMOKE TEST FAILED: Expected 70/23/17/15/24/37/98 assets, got {gallery.RaceCount}/{gallery.BackgroundCount}/{gallery.GoodCount}/{gallery.EquipCount}/{gallery.CommanderCount}/{gallery.BarCount}/{gallery.MissionCount}.");
+        if (smokeTest && (gallery.RaceCount != 70 || gallery.BackgroundCount != 23 || gallery.GoodCount != 17 || gallery.EquipCount != 16 || gallery.CommanderCount != 24 || gallery.BarCount != 37 || gallery.MissionCount != 98))
+            throw new InvalidOperationException($"SMOKE TEST FAILED: Expected 70/23/17/16/24/37/98 assets, got {gallery.RaceCount}/{gallery.BackgroundCount}/{gallery.GoodCount}/{gallery.EquipCount}/{gallery.CommanderCount}/{gallery.BarCount}/{gallery.MissionCount}.");
 
         var cmd = CommanderState.CreateDefault();
         var systems = GalaxyGenerator.GenerateGalaxy(cmd.GalaxyNumber);
+        SpaceWorld.MissionSiteRule = s => MissionEngine.GroundTaskIn(cmd, s.Index) != null;
         var currentMarket = MarketDatabase.GenerateMarket(systems[cmd.CurrentSystemIndex], cmd.MarketFluctuation);
         var world = new SpaceWorld(blueprints, audio, shaders);
         world.VisualStyle = settings.VisualStyle;
@@ -3314,6 +4399,8 @@ public static class Program
         bool paused = false;
 
         int smokeFrame = 0;
+        SurfaceExpedition? surface = null;
+        using var surfaceRenderer = new SurfaceRenderer();
 
         while (!Raylib.WindowShouldClose())
         {
@@ -3400,7 +4487,11 @@ public static class Program
                     if (Environment.GetEnvironmentVariable("ALITE_SMOKE_SHOTS") == "1") Raylib.TakeScreenshot("smoke_equip.png");
                     screen = GameScreen.PlanetData;
                 }
-                else if (smokeFrame == 34) screen = GameScreen.Status;
+                else if (smokeFrame == 34)
+                {
+                    if (Environment.GetEnvironmentVariable("ALITE_SMOKE_SHOTS") == "1") Raylib.TakeScreenshot("smoke_planet.png");
+                    screen = GameScreen.Status;
+                }
                 else if (smokeFrame == 36) screen = GameScreen.ShipViewer;
                 else if (smokeFrame == 37) { world.IsDocked = true; world.DockedPoi = PoiKind.HermitCave; hud.ResetPoiVisit(); screen = GameScreen.Bar; }
                 else if (smokeFrame == 38) { PoiEngine.StartBones(hud.CurrentPoiVisit!, cmd, 100); }
@@ -3694,7 +4785,91 @@ public static class Program
                     world.Entities.RemoveAll(e => !e.IsStation);
                     world.DebugInvulnerable = false;
                 }
-                else if (smokeFrame >= 120) break;
+                else if (smokeFrame == 120)
+                {
+                    // Ground expedition: the surface site from orbit, then the first-person view
+                    int siteIdx = Array.FindIndex(systems, SpaceWorld.SystemHasLandingSite);
+                    cmd.CurrentSystemIndex = siteIdx;
+                    cmd.HasHumanTeleport = true;
+                    world.LaunchFromStation(systems[siteIdx]);
+                    world.Entities.RemoveAll(e => !e.IsStation);
+                    world.MoveToLandingSiteForTest(1500f);
+                    if (!world.CanTeleportDown) throw new InvalidOperationException("SMOKE TEST FAILED: landing site not in teleport range.");
+                    world.Update(0.02f, cmd, systems[siteIdx], (_, _) => { }, () => { }, () => { });
+                }
+                else if (smokeFrame == 121)
+                {
+                    if (Environment.GetEnvironmentVariable("ALITE_SMOKE_SHOTS") == "1") Raylib.TakeScreenshot("smoke_site.png");
+                    surface = new SurfaceExpedition(systems[cmd.CurrentSystemIndex], cmd, seedOverride: 5);
+                    surface.BeamInTimer = 0f;
+                    var relic = surface.Relics.FirstOrDefault();
+                    if (relic != null)
+                    {
+                        surface.Pos = new Vector3(relic.Pos.X * 0.8f, 0f, relic.Pos.Z * 0.8f);
+                        surface.Pos = surface.Pos with { Y = surface.Terrain.HeightAt(surface.Pos.X, surface.Pos.Z) };
+                        surface.Yaw = MathF.Atan2(relic.Pos.X - surface.Pos.X, relic.Pos.Z - surface.Pos.Z);
+                    }
+                    Vector3 ahead = surface.Pos + surface.FlatForward * 16f + surface.Right * 4f;
+                    surface.SpawnEnemy(SurfaceEnemyKind.Crawler, ahead.X, ahead.Z);
+                    Vector3 ahead2 = surface.Pos + surface.FlatForward * 22f - surface.Right * 6f;
+                    surface.SpawnEnemy(SurfaceEnemyKind.Drone, ahead2.X, ahead2.Z);
+                }
+                else if (smokeFrame == 126)
+                {
+                    if (Environment.GetEnvironmentVariable("ALITE_SMOKE_SHOTS") == "1") Raylib.TakeScreenshot("smoke_surface.png");
+                    if (surface == null) throw new InvalidOperationException("SMOKE TEST FAILED: surface expedition ended early.");
+                    surface.EnterZone(SurfaceZone.Factory);
+                    surface.SpawnThargoidIncursion();
+                }
+                else if (smokeFrame == 127)
+                {
+                    if (surface == null || surface.Zone != SurfaceZone.Factory) throw new InvalidOperationException("SMOKE TEST FAILED: factory interior did not open.");
+                    surface.EnterZone(SurfaceZone.Surface);
+                    surface.EnterZone(SurfaceZone.Cave);
+                }
+                else if (smokeFrame == 128)
+                {
+                    surface = null;
+                    surfaceRenderer.Release();
+                    Raylib.EnableCursor();
+                }
+                else if (smokeFrame >= 130) break;
+            }
+
+            // First-person ground expedition: owns the whole window and the input while it runs
+            if (surface != null)
+            {
+                if (Raylib.IsKeyPressed(KeyboardKey.F10)) { audio.Muted = !audio.Muted; settings.Muted = audio.Muted; SaveSettings(); }
+                if (surface.End == SurfaceEnd.None && (Raylib.IsKeyPressed(KeyboardKey.Escape) || Raylib.IsKeyPressed(KeyboardKey.P)))
+                {
+                    surface.Paused = !surface.Paused;
+                    if (surface.Paused) Raylib.EnableCursor(); else Raylib.DisableCursor();
+                }
+                if (surface.Paused && Raylib.IsKeyPressed(KeyboardKey.Q))
+                {
+                    surface.Abort();
+                    Raylib.DisableCursor();
+                }
+                SurfaceInput sIn = smokeTest ? new SurfaceInput { Fire = true } : ReadSurfaceInput(dt, surface.Elapsed < 0.15f);
+                surface.Update(dt, sIn);
+                PlaySurfaceEvents(surface, audio);
+                int sw = Raylib.GetScreenWidth(), sh = Raylib.GetScreenHeight();
+                Raylib.BeginDrawing();
+                Raylib.ClearBackground(Color.Black);
+                surfaceRenderer.Render(surface, new Rectangle(0, 0, sw, sh), font);
+                hud.RenderScanlines(sw, sh);
+                Raylib.EndDrawing();
+                if (surface.Finished)
+                {
+                    string summary = surface.ApplyResult(cmd, cmd.CurrentSystemIndex);
+                    surface = null;
+                    surfaceRenderer.Release();
+                    Raylib.EnableCursor();
+                    world.SetMessage(summary, 6f);
+                    audio.PlayHyperspaceArrival();
+                    screen = GameScreen.Space;
+                }
+                continue;
             }
 
             bool modalFrozen = hud.HasMissionCompletionModal;
@@ -3816,6 +4991,24 @@ public static class Program
                 // Combat & navigation hotkeys (when not typing in chart search or callsign)
                 if (!hud.IsTextInputActive && !hud.ShowHelpOverlay)
                 {
+                // [Z] teleports down to a locked surface site; [P] is pause only
+                if (Raylib.IsKeyPressed(KeyboardKey.Z) && !world.IsDocked && !paused && screen == GameScreen.Space)
+                {
+                    if (world.CanTeleportDown)
+                    {
+                        if (cmd.HasHumanTeleport)
+                        {
+                            surface = new SurfaceExpedition(systems[cmd.CurrentSystemIndex], cmd);
+                            audio.PlayMicroJump();
+                            Raylib.DisableCursor();
+                        }
+                        else
+                        {
+                            world.SetMessage("NO HUMAN TELEPORT UNIT FITTED - BUY ONE AT AN EQUIPMENT SHOP", 3f);
+                            audio.PlayAlert();
+                        }
+                    }
+                }
                 if (Raylib.IsKeyPressed(KeyboardKey.P) && !world.IsDocked)
                 {
                     paused = !paused;

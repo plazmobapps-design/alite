@@ -437,6 +437,7 @@ public sealed partial class SpaceWorld
         MistClouds.Clear();
         ResetDistress();
         ClearRace();
+        ClearLandingSite();
         ResetWitchspaceState();
         DeathTimer = -1f;
         LaserFlashes.Clear();
@@ -472,6 +473,7 @@ public sealed partial class SpaceWorld
         traderShip.Nose = Vector3.Normalize(new Vector3(0.45f, 0.08f, -0.89f));
         RebuildBasisFromNose(traderShip);
 
+        SetupLandingSite(system);
         SetupPointOfInterest(system);
         SetMessage($"LAUNCHED FROM {system.Name} STATION", 3.5f);
         _audio.PlayDockChime();
@@ -515,6 +517,7 @@ public sealed partial class SpaceWorld
         MistClouds.Clear();
         ResetDistress();
         ClearRace();
+        ClearLandingSite();
         ResetWitchspaceState();
         DeathTimer = -1f;
         LaserFlashes.Clear();
@@ -535,6 +538,7 @@ public sealed partial class SpaceWorld
 
         Vector3 orbitalDir = Vector3.Normalize(new Vector3(0.22f, -0.14f, 1.0f));
         PlanetPos = stationPos + orbitalDir * (PlanetRadius + 2400f);
+        SetupLandingSite(system);
         SunPos = new Vector3(-SunRadius * 2.9f, SunRadius * 1.0f, stationTravelDist * 0.45f + SunRadius * 1.6f);
 
         var stationType = GetStationTypeForSystem(system);
@@ -1611,6 +1615,7 @@ public sealed partial class SpaceWorld
         }
         RotateMistClouds(qRot);
         RotateRaceRings(qRot);
+        RotateLandingSite(qRot);
     }
 
     private void ApplyPlayerMotion(float dt)
@@ -1783,6 +1788,7 @@ public sealed partial class SpaceWorld
         MistClouds.Clear();
         ResetDistress();
         ClearRace();
+        ClearLandingSite();
         ResetWitchspaceState();
         DeathTimer = -1f;
         LaserFlashes.Clear();
@@ -3268,6 +3274,7 @@ public sealed partial class SpaceWorld
             RenderTargetBracket(bracketTarget, cx, cy, fov, viewport, font);
         if (!IsDying && !inTunnel) RenderMissionSiteMarkers(cx, cy, fov, viewport, font);
         if (!IsDying && !inTunnel) RenderRaceRings(cx, cy, fov, viewport, font);
+        if (!IsDying && !inTunnel) RenderLandingSite(cx, cy, fov, viewport, font, cmd);
 
         // Docking Approach Corridor & Alignment HUD when in Safe Zone or Docking Sequence
         var stationNav = Entities.FirstOrDefault(e => e.IsStation);

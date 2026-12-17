@@ -337,6 +337,96 @@ public sealed class AudioSynth : IDisposable
         Trigger(WaveShape.Noise, 3000f, 6000f, 0.18f, 0.05f, curve: 2, cut0: 1500f, cut1: 5000f);
     }
 
+    // ───────────────────────────── Ground-mode weapons and creatures ─────────────────────────────
+
+    /// <summary>Scatter gun: a hard noise crack, low punch, and the pump racking after it.</summary>
+    public void PlayShotgun()
+    {
+        Trigger(WaveShape.Noise, 6000f, 600f, 0.32f, 0.34f, curve: 2, cut0: 7000f, cut1: 500f, send: 0.45f);
+        Trigger(WaveShape.Sine, 140f, 40f, 0.26f, 0.38f, curve: 2, send: 0.3f);
+        Trigger(WaveShape.Noise, 3000f, 2500f, 0.05f, 0.1f, delay: 0.38f, curve: 3, cut0: 3500f, cut1: 2000f, send: 0.2f);
+        Trigger(WaveShape.Noise, 2600f, 2200f, 0.05f, 0.1f, delay: 0.5f, curve: 3, cut0: 3000f, cut1: 1800f, send: 0.2f);
+    }
+
+    /// <summary>Plasma launcher: a rising wobbly charge into a deep whoomp.</summary>
+    public void PlayPlasma()
+    {
+        Trigger(WaveShape.Saw, 180f, 520f, 0.12f, 0.16f, detune: 0.02f, curve: 1, cut0: 1500f, cut1: 4000f, send: 0.3f);
+        Trigger(WaveShape.Sine, 320f, 70f, 0.45f, 0.3f, delay: 0.08f, curve: 2, vibRate: 22f, vibDepth: 0.06f, send: 0.45f);
+        Trigger(WaveShape.Noise, 2000f, 300f, 0.3f, 0.12f, delay: 0.08f, curve: 2, cut0: 2500f, cut1: 300f, send: 0.4f);
+    }
+
+    /// <summary>Rail gun: an electric whine up, then a supersonic snap and a long ringing tail.</summary>
+    public void PlayRail()
+    {
+        Trigger(WaveShape.Sine, 600f, 3800f, 0.09f, 0.1f, curve: 1, send: 0.2f);
+        Trigger(WaveShape.Noise, 12000f, 1500f, 0.16f, 0.3f, delay: 0.08f, curve: 3, cut0: 12000f, cut1: 1800f, send: 0.5f);
+        Trigger(WaveShape.Saw, 900f, 120f, 0.5f, 0.16f, delay: 0.08f, detune: 0.03f, curve: 2, cut0: 6000f, cut1: 300f, send: 0.6f);
+        Trigger(WaveShape.Sine, 1760f, 1700f, 0.9f, 0.05f, delay: 0.1f, curve: 3, send: 0.8f);
+    }
+
+    public void PlayBlast(float pan)
+    {
+        Trigger(WaveShape.Sine, 70f, 25f, 0.6f, 0.45f, curve: 2, pan: pan * 0.5f, send: 0.4f);
+        Trigger(WaveShape.Noise, 2500f, 120f, 0.7f, 0.3f, curve: 2, pan: pan, cut0: 1800f, cut1: 100f, send: 0.6f);
+    }
+
+    public void PlaySpit(float pan, float distance01)
+    {
+        float v = 0.16f * (1f - 0.6f * Math.Clamp(distance01, 0f, 1f));
+        Trigger(WaveShape.Noise, 1800f, 600f, 0.18f, v, curve: 2, pan: pan, cut0: 2200f, cut1: 500f, send: 0.3f);
+        Trigger(WaveShape.Sine, 420f, 160f, 0.16f, v * 0.8f, curve: 2, pan: pan, vibRate: 30f, vibDepth: 0.1f, send: 0.3f);
+    }
+
+    public void PlayRocket(float pan, float distance01)
+    {
+        float v = 0.2f * (1f - 0.6f * Math.Clamp(distance01, 0f, 1f));
+        Trigger(WaveShape.Noise, 1500f, 5000f, 0.6f, v, curve: 1, attack: 0.02f, pan: pan, cut0: 800f, cut1: 3500f, send: 0.45f);
+        Trigger(WaveShape.Saw, 110f, 60f, 0.4f, v * 0.5f, curve: 2, pan: pan, cut0: 800f, cut1: 200f, send: 0.3f);
+    }
+
+    public void PlayGunshot(float pan, float distance01)
+    {
+        float d = Math.Clamp(distance01, 0f, 1f);
+        float v = 0.2f * (1f - 0.65f * d);
+        Trigger(WaveShape.Noise, 8000f - 5000f * d, 900f, 0.1f, v, curve: 3, pan: pan, cut0: 8000f - 5000f * d, cut1: 900f, send: 0.35f + 0.3f * d);
+        Trigger(WaveShape.Sine, 180f, 70f, 0.08f, v * 0.7f, curve: 2, pan: pan, send: 0.3f);
+    }
+
+    public void PlaySniperCharge(float pan)
+    {
+        Trigger(WaveShape.Sine, 500f, 2400f, 1.5f, 0.07f, curve: 1, attack: 0.05f, pan: pan, vibRate: 9f, vibDepth: 0.02f, send: 0.3f);
+    }
+
+    public void PlayDoor()
+    {
+        Trigger(WaveShape.Noise, 900f, 300f, 0.7f, 0.18f, curve: 1, attack: 0.05f, cut0: 900f, cut1: 300f, send: 0.5f);
+        Trigger(WaveShape.Sine, 90f, 60f, 0.5f, 0.25f, delay: 0.55f, curve: 2, send: 0.5f);
+        Trigger(WaveShape.Pulse, 220f, 220f, 0.12f, 0.06f, duty: 0.3f, delay: 0.1f, curve: 2, send: 0.3f);
+    }
+
+    public void PlaySwitch()
+    {
+        Trigger(WaveShape.Noise, 4000f, 3000f, 0.04f, 0.1f, curve: 3, cut0: 5000f, cut1: 3000f, send: 0.1f);
+        Trigger(WaveShape.Noise, 2500f, 2000f, 0.05f, 0.1f, delay: 0.12f, curve: 3, cut0: 3000f, cut1: 2000f, send: 0.1f);
+    }
+
+    /// <summary>Kryll pulse bolt: a warbling, ring-modulated chirp.</summary>
+    public void PlayThargoidFire(float pan, float distance01)
+    {
+        float v = 0.16f * (1f - 0.55f * Math.Clamp(distance01, 0f, 1f));
+        Trigger(WaveShape.Sine, 1200f, 300f, 0.3f, v, curve: 2, pan: pan, vibRate: 40f, vibDepth: 0.25f, send: 0.5f);
+        Trigger(WaveShape.Pulse, 600f, 140f, 0.25f, v * 0.5f, duty: 0.15f, curve: 2, pan: pan, cut0: 3000f, cut1: 400f, send: 0.5f);
+    }
+
+    /// <summary>A Kryll tearing out of witchspace: a deep, wavering alien chord.</summary>
+    public void PlayThargoidArrive(float pan)
+    {
+        Trigger(WaveShape.Saw, 55f, 82f, 2.2f, 0.18f, detune: 0.04f, curve: 1, attack: 0.3f, pan: pan, cut0: 400f, cut1: 1600f, vibRate: 3f, vibDepth: 0.05f, send: 0.7f);
+        Trigger(WaveShape.Sine, 330f, 247f, 2.0f, 0.09f, curve: 1, attack: 0.4f, pan: pan, vibRate: 7f, vibDepth: 0.08f, send: 0.8f);
+        Trigger(WaveShape.Sine, 466f, 349f, 1.8f, 0.06f, delay: 0.3f, curve: 1, attack: 0.3f, pan: -pan, vibRate: 5f, vibDepth: 0.1f, send: 0.8f);
+    }
+
     public void PlayBeep(float freq = 660f)
     {
         Trigger(WaveShape.Sine, freq, freq, 0.09f, 0.14f, curve: 2, send: 0.2f);

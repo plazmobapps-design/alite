@@ -48,7 +48,7 @@ public sealed class AssetGallery : IDisposable
         "equip_00_fuel", "equip_01_missile", "equip_02_large_cargo_bay", "equip_03_ecm_system",
         "equip_04_pulse_laser", "equip_05_beam_laser", "equip_06_fuel_scoops", "equip_07_escape_pod",
         "equip_08_energy_bomb", "equip_09_energy_unit", "equip_10_docking_computer", "equip_11_galactic_hyperdrive",
-        "equip_12_military_laser", "equip_13_mining_laser", "equip_14_shield_enhancer"
+        "equip_12_military_laser", "equip_13_mining_laser", "equip_14_shield_enhancer", "equip_15_human_teleport"
     ];
 
     public static readonly string[] ExpectedCommanderKeys =

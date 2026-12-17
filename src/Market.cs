@@ -59,7 +59,9 @@ public enum EquipmentId
     MilitaryLaser = 12,
     MiningLaser = 13,
     /// <summary>Energy Shield Enhancer: the player takes 30% less damage.</summary>
-    ShieldEnhancer = 14
+    ShieldEnhancer = 14,
+    /// <summary>Human Teleport Unit: beam down to a planet's surface site and explore it on foot.</summary>
+    HumanTeleport = 15
 }
 
 public readonly record struct EquipmentSpec(
@@ -114,7 +116,8 @@ public static class MarketDatabase
         new(EquipmentId.GalacticHyperdrive, "Galactic Hyperdrive",50000, 10),
         new(EquipmentId.MilitaryLaser,      "Military Laser",     60000, 10, IsLaser: true, LaserPower: 40),
         new(EquipmentId.MiningLaser,        "Mining Laser",       8000,  10, IsLaser: true, LaserPower: 20),
-        new(EquipmentId.ShieldEnhancer,     "Shield Enhancer",    40000, 6)
+        new(EquipmentId.ShieldEnhancer,     "Shield Enhancer",    40000, 6),
+        new(EquipmentId.HumanTeleport,      "Human Teleport Unit",60000, 7)
     ];
 
     public static MarketEntry[] GenerateMarket(StarSystem system, byte fluctuation)

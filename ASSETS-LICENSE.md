@@ -9,3 +9,8 @@ and link to this licence.
 
 The images were generated locally with an AI image model (see `tools/gen_*.py`). Check the licence of the model
 you use before regenerating or redistributing them.
+
+## Exception: 3D models
+
+The rigged models, weapons and their textures in `Assets/Models/` are **not** covered by the licence above. They
+are public domain (CC0 1.0) work by Quaternius (https://quaternius.com); see `Assets/Models/CREDITS.md`.
