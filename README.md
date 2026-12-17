@@ -33,6 +33,7 @@ All versions are on the [Releases page](https://github.com/plazmobapps-design/al
 | ![An incoming hail near a planet](docs/screenshots/hail.png) | ![Haggling in the Nomad Bazaar](docs/screenshots/bazaar.png) |
 | ![Talking to an alien bartender in the cantina](docs/screenshots/cantina.png) | ![Dice with the hermit in a Hollow Rock cave](docs/screenshots/hermit-dice.png) |
 | ![The hyperspace tunnel](docs/screenshots/hyperspace.png) | ![A ring race](docs/screenshots/ring-race.png) |
+| ![On foot: four war mechs on an outpost world](docs/screenshots/ground-mechs.png) | ![On foot: a Kryll incursion over the outpost](docs/screenshots/ground-kryll.png) |
 
 ## Features
 - **59 original ship and station classes**, all built procedurally in code (`src/ShipBlueprintLoader.cs`), from the
