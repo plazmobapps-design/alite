@@ -12,6 +12,17 @@ systems, fight pirates, take contracts, upgrade your ship and follow a branching
 > Acornsoft, Firebird or Frontier Developments. It contains none of the original game's binary data: all ship designs,
 > fonts and artwork are original to this project.
 
+**[Download the latest release](https://github.com/plazmobapps-design/alite/releases/latest)** for Windows or Linux:
+unzip and play, nothing to install.
+
+## Screenshots
+| | |
+|---|---|
+| ![A ringed planet seen just after launch](docs/screenshots/ringed-planet.png) | ![Combat with a pirate Bison](docs/screenshots/combat.png) |
+| ![An incoming hail near a planet](docs/screenshots/hail.png) | ![Haggling in the Nomad Bazaar](docs/screenshots/bazaar.png) |
+| ![Talking to an alien bartender in the cantina](docs/screenshots/cantina.png) | ![Dice with the hermit in a Hollow Rock cave](docs/screenshots/hermit-dice.png) |
+| ![The hyperspace tunnel](docs/screenshots/hyperspace.png) | ![A ring race](docs/screenshots/ring-race.png) |
+
 ## Features
 - **59 original ship and station classes**, all built procedurally in code (`src/ShipBlueprintLoader.cs`), from the
   player's **Drifter Mk III** to the alien **Kryll**. No external game data is loaded.
