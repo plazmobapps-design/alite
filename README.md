@@ -1,5 +1,7 @@
 # ALITE
 
+![Alite: a ringed planet and the sun, seen from the cockpit](docs/screenshots/combat.png)
+
 **Alite** is a free, open source 3D space trading and combat game written in **C# (.NET 10)** and **Raylib-cs**.
 It is a fan-made, non-commercial homage to **Elite** (1984) by **Ian Bell and David Braben**: trade between star
 systems, fight pirates, take contracts, upgrade your ship and follow a branching story.
