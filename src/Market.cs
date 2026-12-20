@@ -117,7 +117,7 @@ public static class MarketDatabase
         new(EquipmentId.MilitaryLaser,      "Military Laser",     60000, 10, IsLaser: true, LaserPower: 40),
         new(EquipmentId.MiningLaser,        "Mining Laser",       8000,  10, IsLaser: true, LaserPower: 20),
         new(EquipmentId.ShieldEnhancer,     "Shield Enhancer",    40000, 6),
-        new(EquipmentId.HumanTeleport,      "Human Teleport Unit",60000, 7)
+        new(EquipmentId.HumanTeleport,      "Human Teleport Unit",30000, 7)
     ];
 
     public static MarketEntry[] GenerateMarket(StarSystem system, byte fluctuation)

@@ -935,7 +935,7 @@ public static class Program
         Assert(galaxy.Where(SpaceWorld.SystemHasLandingSite).All(sy => SpaceWorld.PlanetBiome(sy) != 1), "Gas giants must not have surface sites");
         Assert(sites > galaxy.Length / 4 && sites < galaxy.Length * 3 / 4, $"Surface sites on {sites}/{galaxy.Length} systems");
         var tele = MarketDatabase.Equipment.Single(e => e.Id == EquipmentId.HumanTeleport);
-        Assert(tele.PriceTenths == 60000, "Human Teleport Unit costs 6000 Cr");
+        Assert(tele.PriceTenths == 30000, "Human Teleport Unit costs 3000 Cr");
 
         var siteSys = galaxy.First(SpaceWorld.SystemHasLandingSite);
         using (var sAudio = new AudioSynth())
@@ -4328,6 +4328,22 @@ public static class Program
         }
     }
 
+    /// <summary>Shrinks and centres the window if it is bigger than the monitor's work area.</summary>
+    private static void FitWindowToMonitor()
+    {
+        int mon = Raylib.GetCurrentMonitor();
+        int mw = Raylib.GetMonitorWidth(mon), mh = Raylib.GetMonitorHeight(mon);
+        if (mw <= 0 || mh <= 0) return;
+        int w = Raylib.GetScreenWidth(), h = Raylib.GetScreenHeight();
+        int maxW = mw * 9 / 10, maxH = mh * 85 / 100;
+        if (w <= maxW && h <= maxH) return;
+        float k = MathF.Min((float)maxW / w, (float)maxH / h);
+        w = (int)(w * k); h = (int)(h * k);
+        Raylib.SetWindowSize(w, h);
+        var mp = Raylib.GetMonitorPosition(mon);
+        Raylib.SetWindowPosition((int)mp.X + (mw - w) / 2, (int)mp.Y + (mh - h) / 2);
+    }
+
     private static int RunGame(string shipsPath, string savesDir, bool smokeTest)
     {
         var blueprints = ShipBlueprintLoader.LoadBuiltIn();
@@ -4341,6 +4357,8 @@ public static class Program
         Raylib.SetExitKey(KeyboardKey.Null);
         Raylib.SetTargetFPS(60);
         var settings = smokeTest ? new GameSettings() : GameSettings.Load();
+        FitWindowToMonitor();
+        if (settings.Fullscreen && !smokeTest) { Raylib.ToggleBorderlessWindowed(); Raylib.SetWindowFocused(); }
         HullRemaster.UseRemastered = settings.RemasteredShips;
         HullRemaster.WireframeShips = settings.WireframeShips;
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "icon.png");
@@ -4377,6 +4395,15 @@ public static class Program
         hud.SelectedStartDifficulty = settings.DefaultDifficulty;
         audio.Muted = settings.Muted;
         void SaveSettings() { if (!smokeTest) settings.Save(); }
+        // Alt+Enter: borderless fullscreen <-> window (the window always fits the screen)
+        void CheckFullscreenToggle()
+        {
+            if (!Raylib.IsKeyPressed(KeyboardKey.Enter) || !(Raylib.IsKeyDown(KeyboardKey.LeftAlt) || Raylib.IsKeyDown(KeyboardKey.RightAlt))) return;
+            Raylib.ToggleBorderlessWindowed();
+            if (!Raylib.IsWindowState(ConfigFlags.BorderlessWindowMode)) FitWindowToMonitor();
+            settings.Fullscreen = Raylib.IsWindowState(ConfigFlags.BorderlessWindowMode);
+            SaveSettings();
+        }
         void Autosave()
         {
             if (smokeTest) return;
@@ -4837,6 +4864,7 @@ public static class Program
             }
 
             // First-person ground expedition: owns the whole window and the input while it runs
+            CheckFullscreenToggle();
             if (surface != null)
             {
                 if (Raylib.IsKeyPressed(KeyboardKey.F10)) { audio.Muted = !audio.Muted; settings.Muted = audio.Muted; SaveSettings(); }

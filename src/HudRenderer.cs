@@ -2723,7 +2723,8 @@ public sealed partial class HudRenderer
             "J                     : IN-SYSTEM FAST JUMP",
             "H / G                 : HYPERSPACE / GALACTIC HYPERSPACE",
             "B / F1 - F9           : CANTINA MISSIONS, LAUNCH, MARKET, EQUIP, CHARTS, SAVE",
-            "F10 / F11 / F12       : MUTE AUDIO / CRT SCANLINES / THIS HELP"
+            "F10 / F11 / F12       : MUTE AUDIO / CRT SCANLINES / THIS HELP",
+            "ALT + ENTER           : FULLSCREEN / WINDOW"
         ];
         for (int i = 0; i < lines.Length; i++)
             _font.DrawText(lines[i], box.X + 34, box.Y + 60 + i * 26, 2, i % 2 == 0 ? C64Palette.Cyan : C64Palette.White);
