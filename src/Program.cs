@@ -4354,7 +4354,7 @@ public static class Program
         Raylib.ToggleFullscreen();
     }
 
-    /// <summary>Back to a normal window that fits on the screen (1280x800 when there is room).</summary>
+    /// <summary>Back to a maximized window (title bar and borders) that fits on the screen.</summary>
     private static void LeaveFullscreen()
     {
         if (!Raylib.IsWindowFullscreen()) return;
@@ -4364,6 +4364,7 @@ public static class Program
         var mp = Raylib.GetMonitorPosition(mon);
         Raylib.SetWindowPosition((int)mp.X + Math.Max(0, (Raylib.GetMonitorWidth(mon) - 1280) / 2), (int)mp.Y + Math.Max(30, (Raylib.GetMonitorHeight(mon) - 800) / 2));
         FitWindowToMonitor();
+        Raylib.MaximizeWindow();
     }
 
     private static int RunGame(string shipsPath, string savesDir, bool smokeTest)
@@ -4380,7 +4381,7 @@ public static class Program
         Raylib.SetTargetFPS(60);
         var settings = smokeTest ? new GameSettings() : GameSettings.Load();
         FitWindowToMonitor();
-        if (settings.Fullscreen && !smokeTest) EnterFullscreen();
+        if (!smokeTest) { if (settings.StartFullscreen) EnterFullscreen(); else Raylib.MaximizeWindow(); }
         HullRemaster.UseRemastered = settings.RemasteredShips;
         HullRemaster.WireframeShips = settings.WireframeShips;
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "icon.png");
@@ -4417,12 +4418,12 @@ public static class Program
         hud.SelectedStartDifficulty = settings.DefaultDifficulty;
         audio.Muted = settings.Muted;
         void SaveSettings() { if (!smokeTest) settings.Save(); }
-        // Alt+Enter: fullscreen <-> window (the window always fits the screen)
+        // Alt+Enter: fullscreen <-> maximized window (with its title bar)
         void CheckFullscreenToggle()
         {
             if (!Raylib.IsKeyPressed(KeyboardKey.Enter) || !(Raylib.IsKeyDown(KeyboardKey.LeftAlt) || Raylib.IsKeyDown(KeyboardKey.RightAlt))) return;
             if (Raylib.IsWindowFullscreen()) LeaveFullscreen(); else EnterFullscreen();
-            settings.Fullscreen = Raylib.IsWindowFullscreen();
+            settings.StartFullscreen = Raylib.IsWindowFullscreen();
             SaveSettings();
         }
         void Autosave()
