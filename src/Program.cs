@@ -4328,45 +4328,6 @@ public static class Program
         }
     }
 
-    /// <summary>Shrinks and centres the window if it is bigger than the monitor's work area.</summary>
-    private static void FitWindowToMonitor()
-    {
-        int mon = Raylib.GetCurrentMonitor();
-        int mw = Raylib.GetMonitorWidth(mon), mh = Raylib.GetMonitorHeight(mon);
-        if (mw <= 0 || mh <= 0) return;
-        int w = Raylib.GetScreenWidth(), h = Raylib.GetScreenHeight();
-        int maxW = mw * 9 / 10, maxH = mh * 85 / 100;
-        if (w <= maxW && h <= maxH) return;
-        float k = MathF.Min((float)maxW / w, (float)maxH / h);
-        w = (int)(w * k); h = (int)(h * k);
-        Raylib.SetWindowSize(w, h);
-        var mp = Raylib.GetMonitorPosition(mon);
-        Raylib.SetWindowPosition((int)mp.X + (mw - w) / 2, (int)mp.Y + (mh - h) / 2);
-    }
-
-    /// <summary>Exclusive fullscreen at the monitor's native resolution.</summary>
-    private static void EnterFullscreen()
-    {
-        if (Raylib.IsWindowFullscreen()) return;
-        int mon = Raylib.GetCurrentMonitor();
-        int mw = Raylib.GetMonitorWidth(mon), mh = Raylib.GetMonitorHeight(mon);
-        if (mw > 0 && mh > 0) Raylib.SetWindowSize(mw, mh);
-        Raylib.ToggleFullscreen();
-    }
-
-    /// <summary>Back to a maximized window (title bar and borders) that fits on the screen.</summary>
-    private static void LeaveFullscreen()
-    {
-        if (!Raylib.IsWindowFullscreen()) return;
-        Raylib.ToggleFullscreen();
-        Raylib.SetWindowSize(1280, 800);
-        int mon = Raylib.GetCurrentMonitor();
-        var mp = Raylib.GetMonitorPosition(mon);
-        Raylib.SetWindowPosition((int)mp.X + Math.Max(0, (Raylib.GetMonitorWidth(mon) - 1280) / 2), (int)mp.Y + Math.Max(30, (Raylib.GetMonitorHeight(mon) - 800) / 2));
-        FitWindowToMonitor();
-        Raylib.MaximizeWindow();
-    }
-
     private static int RunGame(string shipsPath, string savesDir, bool smokeTest)
     {
         var blueprints = ShipBlueprintLoader.LoadBuiltIn();
@@ -4380,8 +4341,8 @@ public static class Program
         Raylib.SetExitKey(KeyboardKey.Null);
         Raylib.SetTargetFPS(60);
         var settings = smokeTest ? new GameSettings() : GameSettings.Load();
-        FitWindowToMonitor();
-        if (!smokeTest) { if (settings.StartFullscreen) EnterFullscreen(); else Raylib.MaximizeWindow(); }
+        DisplayModes.FitWindowToMonitor();
+        if (!smokeTest) DisplayModes.Apply(settings.Display);
         HullRemaster.UseRemastered = settings.RemasteredShips;
         HullRemaster.WireframeShips = settings.WireframeShips;
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "icon.png");
@@ -4418,12 +4379,12 @@ public static class Program
         hud.SelectedStartDifficulty = settings.DefaultDifficulty;
         audio.Muted = settings.Muted;
         void SaveSettings() { if (!smokeTest) settings.Save(); }
-        // Alt+Enter: fullscreen <-> maximized window (with its title bar)
+        // Alt+Enter: window <-> fullscreen (borderless also goes back to the window)
         void CheckFullscreenToggle()
         {
             if (!Raylib.IsKeyPressed(KeyboardKey.Enter) || !(Raylib.IsKeyDown(KeyboardKey.LeftAlt) || Raylib.IsKeyDown(KeyboardKey.RightAlt))) return;
-            if (Raylib.IsWindowFullscreen()) LeaveFullscreen(); else EnterFullscreen();
-            settings.StartFullscreen = Raylib.IsWindowFullscreen();
+            settings.Display = DisplayModes.Current == DisplayMode.Window ? DisplayMode.Fullscreen : DisplayMode.Window;
+            DisplayModes.Apply(settings.Display);
             SaveSettings();
         }
         void Autosave()

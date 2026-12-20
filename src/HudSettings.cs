@@ -5,7 +5,7 @@ namespace Alite;
 
 /// <summary>
 /// The SETTINGS screen (top-bar SET tab, or SETTINGS on the title menu): difficulty, ship models, graphics/shaders,
-/// CRT scanlines and sound. Mouse or keyboard (Up/Down picks a row, Left/Right changes it, Esc goes back).
+/// CRT scanlines, sound and display mode (window / borderless / fullscreen). Mouse or keyboard (Up/Down picks a row, Left/Right changes it, Esc goes back).
 /// Difficulty can be changed from the title screen (for new commanders) or while docked, never in flight.
 /// </summary>
 public sealed partial class HudRenderer
@@ -55,6 +55,11 @@ public sealed partial class HudRenderer
             {
                 audio.Muted = i == 1;
                 settings.Muted = audio.Muted;
+            }),
+            new("DISPLAY MODE", ["WINDOW", "BORDERLESS", "FULLSCREEN"], (int)DisplayModes.Current, i =>
+            {
+                settings.Display = (DisplayMode)i;
+                DisplayModes.Apply(settings.Display);
             })
         ];
 
@@ -127,7 +132,7 @@ public sealed partial class HudRenderer
         Raylib.DrawRectangleRec(back, backHover ? C64Palette.Blue : C64Palette.PanelBg);
         Raylib.DrawRectangleLinesEx(back, 2f, backHover ? C64Palette.Yellow : C64Palette.LightBlue);
         _font.DrawTextCentered("[ESC] BACK", back.X + back.Width * 0.5f, back.Y + 9f, 2, backHover ? C64Palette.Yellow : C64Palette.White);
-        _font.DrawTextCentered("UP/DOWN: CHOOSE   LEFT/RIGHT: CHANGE   SHORTCUTS IN FLIGHT: [I] MODELS  [O] GRAPHICS  [F10] SOUND  [F11] CRT",
+        _font.DrawTextCentered("UP/DOWN: CHOOSE   LEFT/RIGHT: CHANGE   SHORTCUTS IN FLIGHT: [I] MODELS  [O] GRAPHICS  [F10] SOUND  [F11] CRT  [ALT+ENTER] FULLSCREEN",
             area.X + area.Width * 0.5f, back.Y + 48f, 1, C64Palette.Grey);
 
         if (changed)

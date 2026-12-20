@@ -12,8 +12,8 @@ public sealed class GameSettings
     public Difficulty DefaultDifficulty { get; set; } = Difficulty.Normal;
     public bool CrtScanlines { get; set; } = true;
     public bool Muted { get; set; }
-    /// <summary>Start in exclusive fullscreen instead of a maximized window (Alt+Enter toggles and remembers).</summary>
-    public bool StartFullscreen { get; set; }
+    /// <summary>Maximized window, borderless or exclusive fullscreen (SETTINGS > DISPLAY MODE, Alt+Enter).</summary>
+    public DisplayMode Display { get; set; } = DisplayMode.Window;
 
     private static string FilePath => Path.Combine(AppContext.BaseDirectory, "settings.json");
 
@@ -28,6 +28,7 @@ public sealed class GameSettings
                 {
                     if (!Enum.IsDefined(s.VisualStyle)) s.VisualStyle = GraphicsStyle.Realistic;
                     if (!Enum.IsDefined(s.DefaultDifficulty)) s.DefaultDifficulty = Difficulty.Normal;
+                    if (!Enum.IsDefined(s.Display)) s.Display = DisplayMode.Window;
                     return s;
                 }
             }
