@@ -12,7 +12,7 @@ public sealed class GameSettings
     public Difficulty DefaultDifficulty { get; set; } = Difficulty.Normal;
     public bool CrtScanlines { get; set; } = true;
     public bool Muted { get; set; }
-    /// <summary>Start in borderless fullscreen at the monitor's resolution (Alt+Enter toggles).</summary>
+    /// <summary>Start in fullscreen at the monitor's resolution (Alt+Enter toggles).</summary>
     public bool Fullscreen { get; set; } = true;
 
     private static string FilePath => Path.Combine(AppContext.BaseDirectory, "settings.json");

@@ -211,7 +211,7 @@ The game builds as a windowed Windows app (`WinExe`) with its own icon (`Assets/
 - **H / G**: Hyperspace / Galactic hyperspace — 3-second countdown while you keep flying; press again to abort (fuel / drive only used when the jump engages)
 - **F1 – F9**: Launch/Space, Market, Equip, 33-Ship Viewer, Galactic Chart, Short-Range Chart, Planet Data, Status, Cargo & Save
 - **F10 / F11 / F12**: Mute audio / Toggle CRT scanlines / Help overlay (all also on the **SET** settings screen)
-- **Alt+Enter**: Fullscreen / window. The game starts fullscreen at your screen's resolution and remembers your choice; the window always fits the screen.
+- **Alt+Enter**: Fullscreen / window. The game starts in (exclusive) fullscreen at your screen's native resolution and remembers your choice; the window always fits the screen.
 - **P**: Pause
 - **Z**: Teleport down when a surface site is locked (Human Teleport Unit); on the ground, beam up from the pad
 - **On foot**: WASD move, mouse look, left click fire, 1-4 / wheel weapons, E use, Shift sprint, Space jump, Z beam up, Esc or P pause

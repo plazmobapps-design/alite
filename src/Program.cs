@@ -4344,6 +4344,28 @@ public static class Program
         Raylib.SetWindowPosition((int)mp.X + (mw - w) / 2, (int)mp.Y + (mh - h) / 2);
     }
 
+    /// <summary>Exclusive fullscreen at the monitor's native resolution.</summary>
+    private static void EnterFullscreen()
+    {
+        if (Raylib.IsWindowFullscreen()) return;
+        int mon = Raylib.GetCurrentMonitor();
+        int mw = Raylib.GetMonitorWidth(mon), mh = Raylib.GetMonitorHeight(mon);
+        if (mw > 0 && mh > 0) Raylib.SetWindowSize(mw, mh);
+        Raylib.ToggleFullscreen();
+    }
+
+    /// <summary>Back to a normal window that fits on the screen (1280x800 when there is room).</summary>
+    private static void LeaveFullscreen()
+    {
+        if (!Raylib.IsWindowFullscreen()) return;
+        Raylib.ToggleFullscreen();
+        Raylib.SetWindowSize(1280, 800);
+        int mon = Raylib.GetCurrentMonitor();
+        var mp = Raylib.GetMonitorPosition(mon);
+        Raylib.SetWindowPosition((int)mp.X + Math.Max(0, (Raylib.GetMonitorWidth(mon) - 1280) / 2), (int)mp.Y + Math.Max(30, (Raylib.GetMonitorHeight(mon) - 800) / 2));
+        FitWindowToMonitor();
+    }
+
     private static int RunGame(string shipsPath, string savesDir, bool smokeTest)
     {
         var blueprints = ShipBlueprintLoader.LoadBuiltIn();
@@ -4358,7 +4380,7 @@ public static class Program
         Raylib.SetTargetFPS(60);
         var settings = smokeTest ? new GameSettings() : GameSettings.Load();
         FitWindowToMonitor();
-        if (settings.Fullscreen && !smokeTest) { Raylib.ToggleBorderlessWindowed(); Raylib.SetWindowFocused(); }
+        if (settings.Fullscreen && !smokeTest) EnterFullscreen();
         HullRemaster.UseRemastered = settings.RemasteredShips;
         HullRemaster.WireframeShips = settings.WireframeShips;
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "icon.png");
@@ -4395,13 +4417,12 @@ public static class Program
         hud.SelectedStartDifficulty = settings.DefaultDifficulty;
         audio.Muted = settings.Muted;
         void SaveSettings() { if (!smokeTest) settings.Save(); }
-        // Alt+Enter: borderless fullscreen <-> window (the window always fits the screen)
+        // Alt+Enter: fullscreen <-> window (the window always fits the screen)
         void CheckFullscreenToggle()
         {
             if (!Raylib.IsKeyPressed(KeyboardKey.Enter) || !(Raylib.IsKeyDown(KeyboardKey.LeftAlt) || Raylib.IsKeyDown(KeyboardKey.RightAlt))) return;
-            Raylib.ToggleBorderlessWindowed();
-            if (!Raylib.IsWindowState(ConfigFlags.BorderlessWindowMode)) FitWindowToMonitor();
-            settings.Fullscreen = Raylib.IsWindowState(ConfigFlags.BorderlessWindowMode);
+            if (Raylib.IsWindowFullscreen()) LeaveFullscreen(); else EnterFullscreen();
+            settings.Fullscreen = Raylib.IsWindowFullscreen();
             SaveSettings();
         }
         void Autosave()
